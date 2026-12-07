@@ -1,5 +1,7 @@
 # Architectural decisions
 
+The code is the source of truth. Each record here is a dated snapshot of a plan Alexis agreed before the work. It explains why; it stays as written after its change merges. When a record and the code disagree, the code wins.
+
 | Record | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-code-first-durable-workflows.md) | Code-first durable workflows replace the DAG workflow package | Accepted |
