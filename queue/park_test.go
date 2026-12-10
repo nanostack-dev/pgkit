@@ -295,7 +295,7 @@ func TestHeartbeatReportsAClaimTheReaperTookBack(t *testing.T) {
 func TestHeartbeatReportsAFinishedJob(t *testing.T) {
 	q := sharedQueue(t)
 	job := enqueueAndClaim(t, q, uniqueQueueName(t), 3)
-	if err := q.Ack(context.Background(), job.ID); err != nil {
+	if err := q.Ack(context.Background(), *job); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
 	if err := q.Heartbeat(context.Background(), *job); !errors.Is(err, ErrJobNotFound) {
@@ -419,7 +419,7 @@ func TestRetryHonorsASubSecondDelay(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := q.RetryTx(context.Background(), tx, job.ID, 400*time.Millisecond, errors.New("blip")); err != nil {
+	if err := q.RetryTx(context.Background(), tx, *job, 400*time.Millisecond, errors.New("blip")); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	var delay time.Duration
@@ -522,7 +522,7 @@ func TestSnoozesDoNotGrowTheBudgetAReplayRestores(t *testing.T) {
 	}
 	failOnce := func() {
 		t.Helper()
-		if err := q.Retry(context.Background(), job.ID, 0, errors.New("boom")); err != nil {
+		if err := q.Retry(context.Background(), *job, 0, errors.New("boom")); err != nil {
 			t.Fatalf("retry: %v", err)
 		}
 		failed, err := q.GetJob(context.Background(), job.ID)

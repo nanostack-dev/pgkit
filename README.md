@@ -114,6 +114,18 @@ A worker reaps stuck jobs of its own queues only, with its `VisibilityTimeout`;
 shutdown does not cancel: a handler finishing while its worker stops still settles
 its job, and a job claimed as the worker stops is handed back at once.
 
+`Ack`, `Retry` and `Fail` (and their `Tx` variants) take the `Job` the handler
+holds and settle it only on that claim: a handler that outlived its visibility
+timeout, whose job the reaper requeued and another claim now runs, gets
+`ErrJobNotFound` and changes nothing. The worker logs that at warn and drops the
+late outcome (span outcome `lost`, no `OnJobFailed`).
+
+```go
+err := client.Ack(ctx, job)                        // done; ErrJobNotFound once the claim is lost
+err = client.Retry(ctx, job, delay, cause)         // pending after delay, or failed when attempts are spent
+err = client.Fail(ctx, job, cause)                 // failed for good
+```
+
 ### Long-running and parked jobs
 
 `OnJobFailed` runs after a terminal failure or an exhausted retry has been
@@ -132,9 +144,10 @@ err = client.SnoozeTx(ctx, tx, job, time.Time{})   // parked until woken (availa
 err = client.WakeTx(ctx, tx, jobID)                // a parked or delayed job becomes due now, workers notified
 ```
 
-`Heartbeat`, `LockClaimTx` and `SnoozeTx` act only on the claim described by
-`job`, its ID and claim number (`Job.Claims`), so a handler whose job was reaped,
-or failed and replayed, and claimed elsewhere cannot touch the new claim. The claim
+`Heartbeat`, `LockClaimTx` and `SnoozeTx`, like the settle calls, act only on the
+claim described by `job`, its ID and claim number (`Job.Claims`), so a handler whose
+job was reaped, or failed and replayed, and claimed elsewhere cannot touch the new
+claim. The claim
 number counts every claim and only grows; `attempts` stays the retry budget, which
 `SnoozeTx` refunds and a replay resets. Durations and timeouts keep sub-second
 precision; `Reap` refuses a non-positive visibility timeout. `EnsureSchema` adds
@@ -203,7 +216,8 @@ otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.
 - **Attributes:** `messaging.system=pgkit`, `messaging.operation.type=process`,
   `messaging.destination.name` (queue), `messaging.message.id` (job ID),
   `pgkit.queue.job.attempt`, `pgkit.queue.job.max_attempts` and
-  `pgkit.queue.job.outcome` (`done`, `retry`, `failed` or `handled`).
+  `pgkit.queue.job.outcome` (`done`, `retry`, `failed`, `handled`, or `lost` when
+  the claim was taken back before the outcome could be settled).
 - **Errors:** a handler error is recorded on the span with status `Error`; the
   outcome tells a retry from a terminal failure (non-retryable or attempts
   exhausted). `Handled` leaves the status unset.

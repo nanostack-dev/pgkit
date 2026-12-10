@@ -493,29 +493,42 @@ func (w *Worker) settle(workerCtx context.Context, job *Job, handlerErr error) s
 	defer cancel()
 	switch {
 	case handlerErr == nil:
-		if ackErr := w.client.Ack(ctx, job.ID); ackErr != nil {
-			w.client.logError(ctx, "queue ack failed", map[string]any{"id": job.ID, "error": ackErr.Error()})
+		if ackErr := w.client.Ack(ctx, *job); ackErr != nil {
+			return w.settleFailed(ctx, job, "ack", ackErr, jobOutcomeDone)
 		}
 		return jobOutcomeDone
 	case IsHandled(handlerErr):
 		return jobOutcomeHandled
 	case IsNonRetryable(handlerErr):
-		if failErr := w.client.Fail(ctx, job.ID, handlerErr); failErr != nil {
-			w.client.logError(ctx, "queue fail failed", map[string]any{"id": job.ID, "error": failErr.Error()})
-		} else {
-			w.notifyJobFailed(ctx, job, handlerErr)
+		if failErr := w.client.Fail(ctx, *job, handlerErr); failErr != nil {
+			return w.settleFailed(ctx, job, "fail", failErr, jobOutcomeFailed)
 		}
+		w.notifyJobFailed(ctx, job, handlerErr)
 		return jobOutcomeFailed
 	default:
 		delay := w.cfg.RetryDelay(*job, handlerErr)
-		if retryErr := w.client.Retry(ctx, job.ID, delay, handlerErr); retryErr != nil {
-			w.client.logError(ctx, "queue retry failed", map[string]any{"id": job.ID, "error": retryErr.Error()})
-		} else if job.Attempts >= job.MaxAttempts {
+		if retryErr := w.client.Retry(ctx, *job, delay, handlerErr); retryErr != nil {
+			return w.settleFailed(ctx, job, "retry", retryErr, jobOutcomeRetry)
+		}
+		if job.Attempts >= job.MaxAttempts {
 			w.notifyJobFailed(ctx, job, handlerErr)
 			return jobOutcomeFailed
 		}
 		return jobOutcomeRetry
 	}
+}
+
+// settleFailed reports a settlement that did not apply. A lost claim is expected
+// when a handler outlives its visibility timeout: the reaper requeued the job and
+// another claim owns it now, so the late outcome is dropped.
+func (w *Worker) settleFailed(ctx context.Context, job *Job, action string, err error, outcome string) string {
+	fields := map[string]any{"id": job.ID, "claims": job.Claims, "error": err.Error()}
+	if errors.Is(err, ErrJobNotFound) {
+		w.client.logWarn(ctx, "queue "+action+" dropped, the claim was lost", fields)
+		return jobOutcomeLost
+	}
+	w.client.logError(ctx, "queue "+action+" failed", fields)
+	return outcome
 }
 
 func (w *Worker) notifyJobFailed(ctx context.Context, job *Job, cause error) {

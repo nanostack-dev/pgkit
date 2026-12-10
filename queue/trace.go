@@ -20,6 +20,7 @@ const (
 	jobOutcomeHandled = "handled"
 	jobOutcomeRetry   = "retry"
 	jobOutcomeFailed  = "failed"
+	jobOutcomeLost    = "lost"
 )
 
 const (

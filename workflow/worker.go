@@ -252,7 +252,7 @@ RETURNING lease, input, COALESCE(parent_run_id, ''), deadline_at, EXTRACT(EPOCH 
 		runID, job.ID,
 	).Scan(&act.lease, &input, &act.parentRunID, &deadlineAt, &secondsLeft)
 	if errors.Is(err, sql.ErrNoRows) {
-		if err := c.queue.AckTx(ctx, tx, job.ID); err != nil {
+		if err := c.queue.AckTx(ctx, tx, job); err != nil {
 			return nil, err
 		}
 		return nil, tx.Commit()

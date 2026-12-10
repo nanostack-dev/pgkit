@@ -60,7 +60,8 @@ type Job struct {
 	Attempts    int
 	MaxAttempts int
 	// Claims counts every claim of the job, replays included, so it identifies the
-	// claim a handler holds: Heartbeat, LockClaimTx and SnoozeTx check it.
+	// claim a handler holds: Ack, Retry, Fail, Heartbeat, LockClaimTx and SnoozeTx
+	// act only on that claim.
 	Claims      int
 	AvailableAt time.Time
 	ClaimedBy   sql.NullString
@@ -541,32 +542,34 @@ func (c *Client) Claim(ctx context.Context, queueName, worker string) (job *Job,
 // Ack (P0 #2: strict state guard + rows affected)
 // ---------------------------------------------------------------------------
 
-// Ack marks a processing job as done. Returns ErrJobNotFound if the job is not
-// currently in processing state.
-func (c *Client) Ack(ctx context.Context, id int64) error {
+// Ack marks the job a handler holds as done. Like Heartbeat it acts only on the
+// claim job describes, and returns ErrJobNotFound once that claim is gone: the job
+// finished, or the reaper requeued it and another claim may be running it.
+func (c *Client) Ack(ctx context.Context, job Job) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
-	return ackCore(ctx, c.db, id, c)
+	return ackCore(ctx, c.db, job, c)
 }
 
-// AckTx marks a processing job as done within an existing transaction.
-func (c *Client) AckTx(ctx context.Context, tx *sql.Tx, id int64) error {
+// AckTx marks the job a handler holds as done within an existing transaction.
+func (c *Client) AckTx(ctx context.Context, tx *sql.Tx, job Job) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
 	if tx == nil {
 		return fmt.Errorf("pgqueue: tx is nil")
 	}
-	return ackCore(ctx, tx, id, c)
+	return ackCore(ctx, tx, job, c)
 }
 
-func ackCore(ctx context.Context, exec execer, id int64, c *Client) error {
+func ackCore(ctx context.Context, exec execer, job Job, c *Client) error {
+	id := job.ID
 	res, err := exec.ExecContext(ctx,
 		`UPDATE pgqueue_jobs
 		 SET status = 'done', done_at = NOW(), claimed_by = NULL, claimed_at = NULL, updated_at = NOW()
-		 WHERE id = $1 AND status = 'processing'`,
-		id,
+		 WHERE id = $1 AND status = 'processing' AND claims = $2`,
+		id, job.Claims,
 	)
 	if err != nil {
 		return fmt.Errorf("pgqueue: ack: %w", err)
@@ -586,28 +589,30 @@ func ackCore(ctx context.Context, exec execer, id int64, c *Client) error {
 // Retry (P0 #2 + #3: state guard, attempts check, zombie prevention)
 // ---------------------------------------------------------------------------
 
-// Retry moves a processing job back to pending with a delay.
+// Retry moves the job a handler holds back to pending with a delay.
 // If the job has exhausted its attempts, it is moved to failed instead (P0 #3).
-// Returns ErrJobNotFound if the job is not currently processing.
-func (c *Client) Retry(ctx context.Context, id int64, delay time.Duration, cause error) error {
+// It acts only on the claim job describes, and returns ErrJobNotFound once that
+// claim is gone.
+func (c *Client) Retry(ctx context.Context, job Job, delay time.Duration, cause error) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
-	return retryCore(ctx, c.db, id, delay, cause, c)
+	return retryCore(ctx, c.db, job, delay, cause, c)
 }
 
-// RetryTx moves a processing job back to pending within an existing transaction.
-func (c *Client) RetryTx(ctx context.Context, tx *sql.Tx, id int64, delay time.Duration, cause error) error {
+// RetryTx moves the job a handler holds back to pending within an existing transaction.
+func (c *Client) RetryTx(ctx context.Context, tx *sql.Tx, job Job, delay time.Duration, cause error) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
 	if tx == nil {
 		return fmt.Errorf("pgqueue: tx is nil")
 	}
-	return retryCore(ctx, tx, id, delay, cause, c)
+	return retryCore(ctx, tx, job, delay, cause, c)
 }
 
-func retryCore(ctx context.Context, exec execer, id int64, delay time.Duration, cause error, c *Client) error {
+func retryCore(ctx context.Context, exec execer, job Job, delay time.Duration, cause error, c *Client) error {
+	id := job.ID
 	var errMsg *string
 	if cause != nil {
 		s := cause.Error()
@@ -626,10 +631,11 @@ func retryCore(ctx context.Context, exec execer, id int64, delay time.Duration, 
 		     claimed_at = NULL,
 		     done_at = CASE WHEN attempts >= max_attempts THEN NOW() ELSE NULL END,
 		     updated_at = NOW()
-		 WHERE id = $1 AND status = 'processing'`,
+		 WHERE id = $1 AND status = 'processing' AND claims = $4`,
 		id,
 		delay.Seconds(),
 		errMsg,
+		job.Claims,
 	)
 	if err != nil {
 		return fmt.Errorf("pgqueue: retry: %w", err)
@@ -649,27 +655,28 @@ func retryCore(ctx context.Context, exec execer, id int64, delay time.Duration, 
 // Fail (P0 #2: strict state guard + rows affected)
 // ---------------------------------------------------------------------------
 
-// Fail marks a processing job as permanently failed.
-// Returns ErrJobNotFound if the job is not currently processing.
-func (c *Client) Fail(ctx context.Context, id int64, cause error) error {
+// Fail marks the job a handler holds as permanently failed. It acts only on the
+// claim job describes, and returns ErrJobNotFound once that claim is gone.
+func (c *Client) Fail(ctx context.Context, job Job, cause error) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
-	return failCore(ctx, c.db, id, cause, c)
+	return failCore(ctx, c.db, job, cause, c)
 }
 
-// FailTx marks a processing job as permanently failed within an existing transaction.
-func (c *Client) FailTx(ctx context.Context, tx *sql.Tx, id int64, cause error) error {
+// FailTx marks the job a handler holds as permanently failed within an existing transaction.
+func (c *Client) FailTx(ctx context.Context, tx *sql.Tx, job Job, cause error) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
 	if tx == nil {
 		return fmt.Errorf("pgqueue: tx is nil")
 	}
-	return failCore(ctx, tx, id, cause, c)
+	return failCore(ctx, tx, job, cause, c)
 }
 
-func failCore(ctx context.Context, exec execer, id int64, cause error, c *Client) error {
+func failCore(ctx context.Context, exec execer, job Job, cause error, c *Client) error {
+	id := job.ID
 	var errMsg *string
 	if cause != nil {
 		s := cause.Error()
@@ -682,8 +689,8 @@ func failCore(ctx context.Context, exec execer, id int64, cause error, c *Client
 		     last_error = $2,
 		     done_at = NOW(),
 		     updated_at = NOW()
-		 WHERE id = $1 AND status = 'processing'`,
-		id, errMsg,
+		 WHERE id = $1 AND status = 'processing' AND claims = $3`,
+		id, errMsg, job.Claims,
 	)
 	if err != nil {
 		return fmt.Errorf("pgqueue: fail: %w", err)

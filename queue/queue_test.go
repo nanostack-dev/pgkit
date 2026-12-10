@@ -50,7 +50,7 @@ func TestQueueLifecycle(t *testing.T) {
 		t.Fatalf("unexpected claimed job: found=%v job=%+v", found, job)
 	}
 
-	if err := q.Ack(ctx, job.ID); err != nil {
+	if err := q.Ack(ctx, *job); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
 
@@ -96,7 +96,7 @@ func TestQueueRetryThenFail(t *testing.T) {
 		t.Fatalf("claim #1 failed: %v found=%v", err, found)
 	}
 
-	if err := q.Retry(ctx, job.ID, 0, errSample("temporary")); err != nil {
+	if err := q.Retry(ctx, *job, 0, errSample("temporary")); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 
@@ -108,7 +108,7 @@ func TestQueueRetryThenFail(t *testing.T) {
 		t.Fatalf("expected attempts=2, got %d", job.Attempts)
 	}
 
-	if err := q.Fail(ctx, job.ID, errSample("permanent")); err != nil {
+	if err := q.Fail(ctx, *job, errSample("permanent")); err != nil {
 		t.Fatalf("fail: %v", err)
 	}
 
@@ -147,13 +147,13 @@ func TestAckFromNonProcessingFails(t *testing.T) {
 	}
 
 	// Ack from pending should fail
-	err = q.Ack(ctx, jobID)
+	err = q.Ack(ctx, Job{ID: jobID})
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("expected ErrJobNotFound, got %v", err)
 	}
 
 	// Ack for non-existent job should fail
-	err = q.Ack(ctx, 999999)
+	err = q.Ack(ctx, Job{ID: 999999})
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("expected ErrJobNotFound for missing job, got %v", err)
 	}
@@ -179,7 +179,7 @@ func TestRetryFromNonProcessingFails(t *testing.T) {
 		t.Fatalf("enqueue: %v", err)
 	}
 
-	err = q.Retry(ctx, jobID, 0, nil)
+	err = q.Retry(ctx, Job{ID: jobID}, 0, nil)
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("expected ErrJobNotFound, got %v", err)
 	}
@@ -205,7 +205,7 @@ func TestFailFromNonProcessingFails(t *testing.T) {
 		t.Fatalf("enqueue: %v", err)
 	}
 
-	err = q.Fail(ctx, jobID, errSample("nope"))
+	err = q.Fail(ctx, Job{ID: jobID}, errSample("nope"))
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("expected ErrJobNotFound, got %v", err)
 	}
@@ -243,7 +243,7 @@ func TestRetryExhaustionAutoFails(t *testing.T) {
 	}
 
 	// Retry should auto-fail since attempts(1) >= max_attempts(1)
-	if err := q.Retry(ctx, job.ID, 0, errSample("exhausted")); err != nil {
+	if err := q.Retry(ctx, *job, 0, errSample("exhausted")); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 
@@ -661,7 +661,7 @@ func TestPurge(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("claim: %v found=%v", err, found)
 	}
-	if err := q.Ack(ctx, job.ID); err != nil {
+	if err := q.Ack(ctx, *job); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
 
@@ -806,7 +806,7 @@ func TestReplayAndDeleteJob(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("claim: %v found=%v", err, found)
 	}
-	if err := q.Fail(ctx, job.ID, errSample("fail once")); err != nil {
+	if err := q.Fail(ctx, *job, errSample("fail once")); err != nil {
 		t.Fatalf("fail: %v", err)
 	}
 
@@ -975,7 +975,7 @@ func TestDashboardSearchReplayDeleteFlow(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("claim: %v found=%v", err, found)
 	}
-	if err := q.Fail(ctx, job.ID, errSample("for replay")); err != nil {
+	if err := q.Fail(ctx, *job, errSample("for replay")); err != nil {
 		t.Fatalf("fail: %v", err)
 	}
 
@@ -1160,7 +1160,7 @@ func TestDashboardCSRFBlocksReplayAndDeleteWithoutHX(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("claim: %v found=%v", err, found)
 	}
-	if err := q.Fail(ctx, job.ID, errSample("fail")); err != nil {
+	if err := q.Fail(ctx, *job, errSample("fail")); err != nil {
 		t.Fatalf("fail: %v", err)
 	}
 
@@ -1244,11 +1244,11 @@ func TestHooksFullLifecycle(t *testing.T) {
 	// claim
 	job, _, _ := q.Claim(ctx, "h", "w")
 	// retry
-	_ = q.Retry(ctx, job.ID, 0, nil)
+	_ = q.Retry(ctx, *job, 0, nil)
 	// claim again
 	job, _, _ = q.Claim(ctx, "h", "w")
 	// fail
-	_ = q.Fail(ctx, job.ID, nil)
+	_ = q.Fail(ctx, *job, nil)
 
 	mu.Lock()
 	defer mu.Unlock()
