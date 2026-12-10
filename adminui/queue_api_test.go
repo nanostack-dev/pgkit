@@ -45,12 +45,12 @@ func TestQueueOverviewAndBreakdown(t *testing.T) {
 	if claimed.ID != doneID {
 		t.Fatalf("claimed %d, want %d", claimed.ID, doneID)
 	}
-	if err := queue.Ack(ctx, doneID); err != nil {
+	if err := queue.Ack(ctx, *claimed); err != nil {
 		t.Fatal(err)
 	}
 	failedID := enqueueJob(t, ctx, queue, "overview.failed", []byte(`{"n":2}`), nil)
-	claimJob(t, ctx, queue, "overview.failed")
-	if err := queue.Fail(ctx, failedID, errors.New("boom")); err != nil {
+	failedClaim := claimJob(t, ctx, queue, "overview.failed")
+	if err := queue.Fail(ctx, *failedClaim, errors.New("boom")); err != nil {
 		t.Fatal(err)
 	}
 	dueID := enqueueJob(t, ctx, queue, "overview.pending", []byte(`{"n":3}`), nil)
@@ -164,13 +164,13 @@ func TestQueueOverviewAndBreakdown(t *testing.T) {
 	t.Run("throughput places finished jobs in the current bucket", func(t *testing.T) {
 		for range 5 {
 			ackedID := enqueueJob(t, ctx, queue, "overview.done", []byte(`{"n":"again"}`), nil)
-			claimJob(t, ctx, queue, "overview.done")
-			if err := queue.Ack(ctx, ackedID); err != nil {
+			ackedClaim := claimJob(t, ctx, queue, "overview.done")
+			if err := queue.Ack(ctx, *ackedClaim); err != nil {
 				t.Fatal(err)
 			}
 			failedAgainID := enqueueJob(t, ctx, queue, "overview.failed", []byte(`{"n":"again"}`), nil)
-			claimJob(t, ctx, queue, "overview.failed")
-			if err := queue.Fail(ctx, failedAgainID, errors.New("again")); err != nil {
+			failedAgainClaim := claimJob(t, ctx, queue, "overview.failed")
+			if err := queue.Fail(ctx, *failedAgainClaim, errors.New("again")); err != nil {
 				t.Fatal(err)
 			}
 			acked, err := queue.GetJob(ctx, ackedID)
@@ -460,11 +460,11 @@ func TestMutationGuardsAndErrorMapping(t *testing.T) {
 	}
 
 	busyID := enqueueJob(t, ctx, queue, "mapping.busy", []byte(`{}`), nil)
-	claimJob(t, ctx, queue, "mapping.busy")
+	busyClaim := claimJob(t, ctx, queue, "mapping.busy")
 	if status, content := do(http.MethodDelete, "/api/dashboard/queue/jobs/"+strconv.FormatInt(busyID, 10)); status != http.StatusConflict || content != `{"error":"job is currently processing"}` {
 		t.Fatalf("delete busy: %d %s", status, content)
 	}
-	if err := queue.Fail(ctx, busyID, errors.New("stop")); err != nil {
+	if err := queue.Fail(ctx, *busyClaim, errors.New("stop")); err != nil {
 		t.Fatal(err)
 	}
 	var replayed queueJob

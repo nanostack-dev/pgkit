@@ -37,9 +37,9 @@ func enqueueInStatus(t *testing.T, q *Client, queueName string, status JobStatus
 		}
 		switch status {
 		case StatusDone:
-			err = q.Ack(ctx, id)
+			err = q.Ack(ctx, *job)
 		case StatusFailed:
-			err = q.Fail(ctx, id, errors.New("boom"))
+			err = q.Fail(ctx, *job, errors.New("boom"))
 		}
 		if err != nil {
 			t.Fatalf("settle %s: %v", status, err)

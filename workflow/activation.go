@@ -621,14 +621,14 @@ func (a *activation) release() error {
 func (a *activation) acknowledgeCancellation() error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.runCtx), bookkeepingTimeout)
 	defer cancel()
-	if err := a.client.queue.Ack(ctx, a.job.ID); err != nil && !errors.Is(err, queue.ErrJobNotFound) {
+	if err := a.client.queue.Ack(ctx, a.job); err != nil && !errors.Is(err, queue.ErrJobNotFound) {
 		return err
 	}
 	return queue.Handled()
 }
 
 func (a *activation) acknowledgeCancellationTx(ctx context.Context, tx *sql.Tx) error {
-	if err := a.client.queue.AckTx(ctx, tx, a.job.ID); err != nil {
+	if err := a.client.queue.AckTx(ctx, tx, a.job); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -731,7 +731,7 @@ func (a *activation) finish(update func(ctx context.Context, tx *sql.Tx) error, 
 	if err := update(ctx, tx); err != nil {
 		return fmt.Errorf("workflow: finish run: %w", err)
 	}
-	if err := a.client.queue.AckTx(ctx, tx, a.job.ID); err != nil {
+	if err := a.client.queue.AckTx(ctx, tx, a.job); err != nil {
 		return err
 	}
 	if err := a.client.queue.NotifyTx(ctx, tx, runNotifyKey(a.runID)); err != nil {
