@@ -1,6 +1,6 @@
 # Admin UI
 
-`adminui` serves an embedded React single-page app and the JSON API it reads, both behind one handler. Consumers mount `adminui.New(queueClient, adminui.Options{...}).Handler()` (or the `fx/adminui` module) and choose its exposure, token and whether mutations are enabled.
+`adminui` serves an embedded React single-page app and the JSON API it reads, both behind one handler. Consumers mount `adminui.New(queueClient, adminui.Options{...}).Handler()` (or the `fx/adminui` module, whose `StartServer` fails the start when the address is in use) and choose its exposure, token and whether mutations are enabled.
 
 ## Screens
 
@@ -38,7 +38,7 @@ The aggregate read models query `pgqueue_jobs` and `pgworkflow_*` directly with 
 
 - Basic Auth with any non-empty username and the token as password, compared in constant time.
 - Mutations require `X-Requested-With: pgkit-admin-ui` or an `Origin` whose host equals the request host exactly; `EnableMutations=false` (or `PGKIT_DASHBOARD_ENABLE_API=false`) removes the routes, and the UI hides the actions and explains why.
-- 5xx responses carry only the status text; 4xx responses carry fixed messages such as `job not found` or `payload is required`, never driver errors.
+- 5xx responses carry only the status text; 4xx responses carry fixed messages such as `job not found` or `payload is required`, never driver errors. The cause of a 5xx goes to `Options.Logger`, or to the logger of the queue client (`queue.Client.SetLogger`) without one; both are silent by default.
 - Every response sets `X-Content-Type-Options: nosniff`. Hashed assets under `/_app/` are cached as immutable; the HTML is `no-cache`. Text assets of 1 KiB or more are gzip-compressed once and served when the client accepts gzip.
 
 ## Frontend

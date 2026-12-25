@@ -26,6 +26,7 @@ type WorkerConfig struct {
 	// heartbeating. Default 10s.
 	ReapInterval time.Duration
 	// OnRunFailed is called after a run this worker executed or reconciled fails.
+	// If the failed run cannot be read, the client logs a warning instead.
 	OnRunFailed func(ctx context.Context, run RunInfo)
 }
 
@@ -306,12 +307,21 @@ LIMIT 100`)
 			return err
 		}
 		if failed && onRunFailed != nil {
-			if info, err := c.GetRun(ctx, found.runID); err == nil {
-				onRunFailed(ctx, info)
-			}
+			c.reportFailedRun(ctx, found.runID, onRunFailed)
 		}
 	}
 	return nil
+}
+
+func (c *Client) reportFailedRun(ctx context.Context, runID string, onRunFailed func(context.Context, RunInfo)) {
+	info, err := c.GetRun(ctx, runID)
+	if err != nil {
+		c.log.Warn(ctx, "workflow run failed, but OnRunFailed was not called", map[string]any{
+			"run_id": runID, "error": err.Error(),
+		})
+		return
+	}
+	onRunFailed(ctx, info)
 }
 
 func orphanMessage(jobStatus, lastError string) string {

@@ -681,9 +681,7 @@ WHERE id = $1`, a.runID, message, timedOut); err != nil {
 		if a.config.OnRunFailed == nil {
 			return
 		}
-		if info, err := a.client.GetRun(ctx, a.runID); err == nil {
-			a.config.OnRunFailed(ctx, info)
-		}
+		a.client.reportFailedRun(ctx, a.runID, a.config.OnRunFailed)
 	})
 }
 

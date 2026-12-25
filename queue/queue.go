@@ -206,6 +206,14 @@ func (c *Client) SetLogger(logger Logger) {
 	c.log = logger
 }
 
+// Logger returns the logger set with SetLogger, or a silent one.
+func (c *Client) Logger() Logger {
+	if c == nil || c.log == nil {
+		return noopLogger{}
+	}
+	return c.log
+}
+
 func (c *Client) logDebug(ctx context.Context, msg string, fields map[string]any) {
 	if c != nil && c.log != nil {
 		c.log.Debug(ctx, msg, fields)
