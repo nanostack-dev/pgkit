@@ -11,6 +11,8 @@ The queue's `EnsureSchema` migrates `pgqueue_jobs` to schema version 4: version 
 
 `Ack`, `AckTx`, `Retry`, `RetryTx`, `Fail` and `FailTx` take the claimed `Job` instead of its ID, so they settle only the claim that ran the job. A consumer that calls them directly no longer compiles until it passes the `Job` its handler received (a `Job{ID: id}` has claim number 0 and never matches a claimed job). This changes no schema: the `claims` column exists since schema version 2. Consumers that only register handlers on `Worker` need just the version bump.
 
+The server-rendered `queue.Dashboard` is gone, with `queue.ListAdvisoryLocks` and the `snapshot`, `queue/summary` and `queue/locks` admin routes. A consumer that mounted it serves `adminui` instead, which reads the same `PGKIT_DASHBOARD_TOKEN`; its `overview` and `locks` routes return the same data.
+
 Retention is opt-in. When a consumer turns it on, the first purge deletes the whole backlog of expired jobs in batches: expect a burst of deletes and WAL, then autovacuum on `pgqueue_jobs`. Turn it on in dev first and compare the table's size and sequential-scan rate before and after.
 
 Consumers upgrading from the DAG workflow package port their definitions as described in [upgrading from the DAG package](../../workflow/README.md#upgrading-from-the-dag-package). The new runtime creates `pgworkflow_*` tables and never reads the old ones; drain or abandon old runs before dropping them.
