@@ -375,6 +375,7 @@ func TestMutationGuardsAndErrorMapping(t *testing.T) {
 	rejected := []map[string]string{
 		jsonType,
 		{"Origin": "http://" + host + ".evil.example"},
+		{"Origin": "http://evil-" + host},
 		{"Origin": "http://evil.example/" + host},
 		{"Origin": "https://evil.example"},
 		{"Origin": "null"},

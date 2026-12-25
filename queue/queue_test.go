@@ -504,6 +504,13 @@ func TestListJobsWithFilters(t *testing.T) {
 	if len(jobs) != 2 {
 		t.Fatalf("expected 2 alpha jobs, got %d", len(jobs))
 	}
+	older, err := q.ListJobs(ctx, ListJobsParams{Limit: 10, QueueName: "alpha", Offset: 1})
+	if err != nil {
+		t.Fatalf("list alpha from the second job: %v", err)
+	}
+	if len(older) != 1 || older[0].ID != jobs[1].ID {
+		t.Fatalf("alpha jobs from offset 1 = %+v, want only job %d", older, jobs[1].ID)
+	}
 
 	jobs, err = q.ListJobs(ctx, ListJobsParams{Limit: 10, Status: StatusPending})
 	if err != nil {
