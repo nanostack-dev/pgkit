@@ -44,7 +44,7 @@ The aggregate read models query `pgqueue_jobs` and `pgworkflow_*` directly with 
 
 ## Frontend
 
-Source is [ui/embedded](../../ui/embedded): Vite, React, React Router, TanStack Query, Base UI primitives (dialogs, drawer, select, menu, popover, tooltip), Sonner toasts, cmdk for the command menu and Tailwind CSS. The build writes `ui/embedded/build`, which is copied to the embedded [adminui/dist](../../adminui/dist) (see [setup](../development/setup.md#embedded-admin-ui)). The decision and its size cost are recorded in [ADR 0002](../adr/0002-react-admin-ui.md).
+Source is [ui/embedded](../../ui/embedded): Vite, React, React Router, TanStack Query, Base UI primitives (dialogs, drawer, select, menu, popover), Sonner toasts, cmdk for the command menu and Tailwind CSS. The build writes `ui/embedded/build`, which is copied to the embedded [adminui/dist](../../adminui/dist) (see [setup](../development/setup.md#embedded-admin-ui)). The decision and its size cost are recorded in [ADR 0002](../adr/0002-react-admin-ui.md).
 
 - Phone-first: bottom tab bar and card rows below 768 px, sidebar above; rows switch to columns with container queries; touch targets are at least 40–44 px; safe-area insets are respected.
 - Keyboard: `⌘K`/`Ctrl+K` command menu (pages, run IDs, job numbers, searches, theme), `g` then `o`/`q`/`w`/`l` to navigate, `/` to search, `j`/`k` between rows, `?` for help. Keyboard-opened surfaces do not animate.

@@ -5,6 +5,7 @@ import { useNow } from '../lib/clock';
 import { cn } from '../lib/cn';
 import { describeStep } from '../lib/describe';
 import { firstLine, formatRelative, plural, shortId } from '../lib/format';
+import { runHref } from '../lib/links';
 import { toneText } from '../lib/status';
 import { StatusBadge } from './StatusBadge';
 import { Elapsed } from './Time';
@@ -56,7 +57,7 @@ export function RunRow({ run, showParent = false }: { run: RunSummary; showParen
 	return (
 		<li className="@container">
 			<Link
-				to={`/workflows/${encodeURIComponent(run.id)}`}
+				to={runHref(run.id)}
 				data-row
 				className="group relative flex flex-col gap-2 px-4 py-3 text-[0.8125rem] transition-colors outline-offset-[-2px] hover:bg-surface-2 focus-visible:bg-surface-2 @3xl:grid @3xl:grid-cols-[6.5rem_minmax(0,1.3fr)_minmax(0,1.6fr)_5.5rem_5rem_1rem] @3xl:items-center @3xl:gap-4 @3xl:py-2.5"
 			>

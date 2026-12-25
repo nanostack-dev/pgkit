@@ -14,6 +14,7 @@ import { useNow } from '../lib/clock';
 import { cn } from '../lib/cn';
 import { useIsDesktop } from '../lib/media';
 import { formatCompact, formatDuration, formatNumber, parseTime, plural } from '../lib/format';
+import { changeParams, type ParamChanges } from '../lib/searchParams';
 import { statusLabel } from '../lib/status';
 import { EnqueueDialog } from './queues/EnqueueDialog';
 import { JobSheet } from './queues/JobSheet';
@@ -96,20 +97,8 @@ export function QueuesPage() {
 	const filters = { queue, status, search: search || undefined, limit: pageSize, offset };
 	const jobs = useJobs(filters);
 
-	function update(changes: Record<string, string | undefined>, resetOffset = true) {
-		setParams(
-			(current) => {
-				const next = new URLSearchParams(current);
-				for (const [key, value] of Object.entries(changes)) {
-					if (value === undefined || value === '') next.delete(key);
-					else next.set(key, value);
-				}
-				if (resetOffset) next.delete('offset');
-				return next;
-			},
-			{ replace: true },
-		);
-	}
+	const update = (changes: ParamChanges, resetOffset = true) =>
+		setParams((current) => changeParams(current, changes, resetOffset), { replace: true });
 
 	const queueItems = queues.data?.items ?? [];
 	const selectedStats = queue ? queueItems.find((item) => item.queue_name === queue) : undefined;

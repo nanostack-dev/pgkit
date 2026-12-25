@@ -5,6 +5,7 @@ import { ErrorState, Skeleton } from '../../components/States';
 import { StatusBadge, StatusDot } from '../../components/StatusBadge';
 import { cn } from '../../lib/cn';
 import { formatNumber, plural, shortId } from '../../lib/format';
+import { runHref } from '../../lib/links';
 
 const maxIndent = 6;
 
@@ -39,7 +40,7 @@ function TreeRow({ node, current }: { node: RunTreeNode; current: boolean }) {
 	return (
 		<li>
 			<Link
-				to={`/workflows/${encodeURIComponent(node.id)}`}
+				to={runHref(node.id)}
 				data-row
 				className="flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-[0.8125rem] transition-colors hover:bg-surface-2"
 			>

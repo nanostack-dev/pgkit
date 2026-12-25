@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
+import { runHref } from '../lib/links';
 import { setThemePreference } from '../lib/theme';
 
 const itemClass =
@@ -109,7 +110,7 @@ export function CommandMenu({
 												icon={ArrowUpRight}
 												value={`open run ${trimmed}`}
 												forceMount
-												onSelect={() => go(`/workflows/${encodeURIComponent(trimmed)}`)}
+												onSelect={() => go(runHref(trimmed))}
 											>
 												Open run <code className="font-mono">{trimmed}</code>
 											</Item>

@@ -12,6 +12,7 @@ import { useNow } from '../../lib/clock';
 import { cn } from '../../lib/cn';
 import { describeStep } from '../../lib/describe';
 import { formatClock, formatDateTime, formatNumber, plural, shortId, splitStepName } from '../../lib/format';
+import { runHref } from '../../lib/links';
 import { kindMeta, statusTone, toneSoft, toneText } from '../../lib/status';
 
 const errorPreviewLines = 4;
@@ -48,7 +49,7 @@ function ErrorBlock({ error }: { error: string }) {
 function ChildCard({ childId, child }: { childId: string; child: RunSummary | undefined }) {
 	return (
 		<Link
-			to={`/workflows/${encodeURIComponent(childId)}`}
+			to={runHref(childId)}
 			className="press mt-2 flex min-h-11 items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-[0.8125rem] transition-[background-color,transform] hover:bg-surface-2"
 		>
 			{child ? <StatusDot status={child.status} /> : null}
