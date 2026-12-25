@@ -183,3 +183,50 @@ func createTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
 	return testdb.Open(t, ctx, "pgkit_test")
 }
+
+func TestLocksAreReleasedWhenTheCallbackPanics(t *testing.T) {
+	ctx := context.Background()
+	const key = "panicking-callback"
+	tests := []struct {
+		name  string
+		panic func(*Client)
+	}{
+		{"transaction lock", func(c *Client) {
+			_, _ = c.TryWithLock(ctx, key, func(context.Context, *sql.Tx) error { panic("boom") })
+		}},
+		{"session lock", func(c *Client) {
+			_, _ = c.TryWithSessionLock(ctx, key, func(context.Context) error { panic("boom") })
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			db := createTestDB(t, ctx)
+			client, err := New(db)
+			if err != nil {
+				t.Fatalf("new client: %v", err)
+			}
+			func() {
+				defer func() {
+					if cause := recover(); cause != "boom" {
+						t.Errorf("recovered %v, want the callback's panic", cause)
+					}
+				}()
+				test.panic(client)
+			}()
+
+			if inUse := db.Stats().InUse; inUse != 0 {
+				t.Errorf("%d connections still in use after the panic", inUse)
+			}
+			var held int
+			if err := db.QueryRowContext(ctx, `
+SELECT count(*) FROM pg_locks
+WHERE locktype = 'advisory'
+  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&held); err != nil {
+				t.Fatalf("count locks: %v", err)
+			}
+			if held != 0 {
+				t.Errorf("%d advisory locks still held after the panic", held)
+			}
+		})
+	}
+}
