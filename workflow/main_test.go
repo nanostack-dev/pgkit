@@ -504,13 +504,6 @@ func mustFail[Out any](h *harness, run Run[Out]) *RunError {
 	return runErr
 }
 
-// awaitFailure awaits a run that must fail.
-func awaitFailure[Out any](h *harness, run Run[Out]) {
-	h.t.Helper()
-	_, err := result(h, run)
-	requireFailed(h.t, err)
-}
-
 func (h *harness) requireStep(runID, name string, status StepStatus, attempts int) StepInfo {
 	h.t.Helper()
 	step := h.step(runID, name)

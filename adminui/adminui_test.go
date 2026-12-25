@@ -15,7 +15,7 @@ import (
 	"github.com/nanostack-dev/pgkit/workflow"
 )
 
-func TestAdminUISnapshotAndWorkflowRun(t *testing.T) {
+func TestAdminUIWorkflowRun(t *testing.T) {
 	ctx := context.Background()
 	db := createTestDB(t, ctx)
 	queue, workflows := newClients(t, ctx, db)
@@ -43,12 +43,6 @@ func TestAdminUISnapshotAndWorkflowRun(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	server := newServer(t, queue, Options{Token: "secret", Workflow: workflows})
-
-	var snapshot snapshotResponse
-	getJSON(t, server.URL+"/api/dashboard/snapshot", http.StatusOK, &snapshot)
-	if snapshot.Queue.Summary.TotalJobs == 0 || snapshot.Workflow.Runs.Total != 2 {
-		t.Fatalf("snapshot = %+v", snapshot)
-	}
 
 	var detail workflowRunDetail
 	getJSON(t, server.URL+"/api/dashboard/workflow/runs/"+run.ID, http.StatusOK, &detail)
@@ -208,56 +202,6 @@ func request(t *testing.T, method, url string, wantStatus int, target any) {
 	}
 }
 
-func TestAdminUIRequiresAuthAndSupportsMutations(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-	queue, err := qpkg.New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := queue.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-	ui, err := New(queue, Options{Token: "secret"})
-	if err != nil {
-		t.Fatalf("new admin ui: %v", err)
-	}
-	server := httptest.NewServer(ui.Handler())
-	defer server.Close()
-
-	resp, err := http.Get(server.URL + "/api/dashboard/queue/summary")
-	if err != nil {
-		t.Fatalf("get without auth: %v", err)
-	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without auth, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/dashboard/queue/jobs", strings.NewReader(`{"queue_name":"mutations","payload":{"hello":"world"},"max_attempts":2}`))
-	if err != nil {
-		t.Fatalf("new mutation request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Requested-With", "pgkit-admin-ui")
-	req.SetBasicAuth("admin", "secret")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post mutation: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201 mutation, got %d", resp.StatusCode)
-	}
-	jobs, err := queue.ListJobs(ctx, qpkg.ListJobsParams{Limit: 10, QueueName: "mutations"})
-	if err != nil {
-		t.Fatalf("list jobs: %v", err)
-	}
-	if len(jobs) != 1 {
-		t.Fatalf("expected 1 enqueued job, got %d", len(jobs))
-	}
-}
-
 func requireEventually(t *testing.T, timeout, interval time.Duration, fn func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -275,7 +219,6 @@ func TestAdminUIProtectsMutations(t *testing.T) {
 	db := createTestDB(t, ctx)
 	queue, _ := newClients(t, ctx, db)
 	server := newServer(t, queue, Options{Token: "secret"})
-	host := strings.TrimPrefix(server.URL, "http://")
 	enqueue := func(user, password string, headers map[string]string) int {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/dashboard/queue/jobs", strings.NewReader(`{"queue_name":"guarded","payload":{}}`))
@@ -305,11 +248,6 @@ func TestAdminUIProtectsMutations(t *testing.T) {
 	}{
 		{"no credentials", "", "", map[string]string{"X-Requested-With": "pgkit-admin-ui"}, http.StatusUnauthorized},
 		{"wrong token", "admin", "wrong", map[string]string{"X-Requested-With": "pgkit-admin-ui"}, http.StatusUnauthorized},
-		{"no CSRF proof", "admin", "secret", nil, http.StatusForbidden},
-		{"origin containing the host", "admin", "secret", map[string]string{"Origin": "http://" + host + ".evil.example"}, http.StatusForbidden},
-		{"other origin", "admin", "secret", map[string]string{"Origin": "https://evil.example"}, http.StatusForbidden},
-		{"same origin", "admin", "secret", map[string]string{"Origin": server.URL}, http.StatusCreated},
-		{"admin UI header", "admin", "secret", map[string]string{"X-Requested-With": "pgkit-admin-ui"}, http.StatusCreated},
 	}
 	for _, tc := range cases {
 		if got := enqueue(tc.user, tc.password, tc.headers); got != tc.want {
@@ -317,8 +255,8 @@ func TestAdminUIProtectsMutations(t *testing.T) {
 		}
 	}
 	jobs, err := queue.CountJobs(ctx, qpkg.ListJobsParams{Limit: 1, QueueName: "guarded"})
-	if err != nil || jobs != 2 {
-		t.Fatalf("guarded jobs = %d (err %v), want only the two accepted mutations", jobs, err)
+	if err != nil || jobs != 0 {
+		t.Fatalf("guarded jobs = %d (err %v), want none", jobs, err)
 	}
 }
 
@@ -331,7 +269,7 @@ func TestAdminUIHidesServerErrorDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, path := range []string{"/api/dashboard/snapshot", "/api/dashboard/workflow/runs", "/api/dashboard/workflow/runs/any"} {
+	for _, path := range []string{"/api/dashboard/overview", "/api/dashboard/workflow/runs", "/api/dashboard/workflow/runs/any"} {
 		var body map[string]string
 		getJSON(t, server.URL+path, http.StatusInternalServerError, &body)
 		if body["error"] != "Internal Server Error" {

@@ -2,8 +2,8 @@ package queue
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +12,6 @@ import (
 	"strings"
 	"time"
 )
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 var (
 	ErrNilDB         = errors.New("pgqueue: db is nil")
@@ -28,10 +24,6 @@ var (
 
 	ErrInvalidVisibilityTimeout = errors.New("pgqueue: visibility timeout must be positive")
 )
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 // JobStatus represents the lifecycle state of a job.
 type JobStatus string
@@ -74,19 +66,6 @@ type Job struct {
 	traceContext sql.NullString
 }
 
-type AdvisoryLock struct {
-	PID         int64  `json:"pid"`
-	Mode        string `json:"mode"`
-	Granted     bool   `json:"granted"`
-	ClassID     int64  `json:"classid"`
-	ObjectID    int64  `json:"objid"`
-	ObjectSubID int64  `json:"objsubid"`
-}
-
-// ---------------------------------------------------------------------------
-// Params structs (P1 #6)
-// ---------------------------------------------------------------------------
-
 // EnqueueParams holds parameters for enqueuing a job.
 type EnqueueParams struct {
 	QueueName   string
@@ -116,10 +95,6 @@ type ReapResult struct {
 	Requeued int64 // jobs moved back to pending
 	Failed   int64 // jobs moved to failed (attempts exhausted)
 }
-
-// ---------------------------------------------------------------------------
-// Hooks / Metrics interface (P2 #12)
-// ---------------------------------------------------------------------------
 
 // EventKind identifies the type of queue event.
 type EventKind string
@@ -162,10 +137,6 @@ func (noopLogger) Info(context.Context, string, map[string]any)  {}
 func (noopLogger) Warn(context.Context, string, map[string]any)  {}
 func (noopLogger) Error(context.Context, string, map[string]any) {}
 
-// ---------------------------------------------------------------------------
-// Client
-// ---------------------------------------------------------------------------
-
 // Client is the main pgqueue client.
 type Client struct {
 	db       *sql.DB
@@ -188,14 +159,26 @@ func New(db *sql.DB, hooks ...Hook) (*Client, error) {
 func (c *Client) DB() *sql.DB { return c.db }
 
 func PayloadPreview(payload []byte) string {
-	return payloadPreview(payload)
+	if len(payload) == 0 {
+		return ""
+	}
+	s := string(payload)
+	if isPrintableUTF8(s) {
+		if len(s) > 120 {
+			return s[:120] + "..."
+		}
+		return s
+	}
+	return "base64:" + base64.StdEncoding.EncodeToString(payload)
 }
 
-func ListAdvisoryLocks(ctx context.Context, client *Client) ([]AdvisoryLock, error) {
-	if client == nil || client.db == nil {
-		return nil, ErrNilDB
+func isPrintableUTF8(s string) bool {
+	for _, r := range s {
+		if r < 32 && r != '\n' && r != '\r' && r != '\t' {
+			return false
+		}
 	}
-	return listAdvisoryLocks(ctx, client.db)
+	return true
 }
 
 func CountDistinctQueues(ctx context.Context, client *Client) (int64, error) {
@@ -209,7 +192,7 @@ func CountDistinctQueues(ctx context.Context, client *Client) (int64, error) {
 	return total, nil
 }
 
-// SetLogger sets a custom logger adapter for client and dashboard events.
+// SetLogger sets a custom logger adapter for client events.
 func (c *Client) SetLogger(logger Logger) {
 	if c == nil {
 		return
@@ -264,10 +247,6 @@ func (c *Client) emit(ctx context.Context, kind EventKind, meta map[string]any) 
 	}
 	c.logDebug(ctx, "pgqueue event", map[string]any{"event": kind, "meta": meta})
 }
-
-// ---------------------------------------------------------------------------
-// Schema management (P2 #10)
-// ---------------------------------------------------------------------------
 
 // EnsureSchema creates the pgqueue tables and applies incremental migrations.
 func (c *Client) EnsureSchema(ctx context.Context) error {
@@ -390,19 +369,15 @@ WHERE status IN ('done', 'failed')`); err != nil {
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// Enqueue (P1 #6 params struct, P0 #4 DB NOW())
-// ---------------------------------------------------------------------------
-
 // Enqueue adds a job to the queue using a params struct.
 func (c *Client) Enqueue(ctx context.Context, p EnqueueParams) (int64, error) {
 	if c == nil || c.db == nil {
 		return 0, ErrNilDB
 	}
-	return enqueueCore(ctx, c.db, p, c, nil)
+	return enqueueCore(ctx, c.db, p, c)
 }
 
-// EnqueueTx adds a job within an existing transaction (P1 #8).
+// EnqueueTx adds a job within an existing transaction.
 func (c *Client) EnqueueTx(ctx context.Context, tx *sql.Tx, p EnqueueParams) (int64, error) {
 	if c == nil || c.db == nil {
 		return 0, ErrNilDB
@@ -410,7 +385,7 @@ func (c *Client) EnqueueTx(ctx context.Context, tx *sql.Tx, p EnqueueParams) (in
 	if tx == nil {
 		return 0, fmt.Errorf("pgqueue: tx is nil")
 	}
-	return enqueueCore(ctx, tx, p, c, nil)
+	return enqueueCore(ctx, tx, p, c)
 }
 
 // queryExecer abstracts *sql.DB and *sql.Tx for shared query logic.
@@ -423,7 +398,7 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func enqueueCore(ctx context.Context, qe queryExecer, p EnqueueParams, c *Client, _ any) (int64, error) {
+func enqueueCore(ctx context.Context, qe queryExecer, p EnqueueParams, c *Client) (int64, error) {
 	if p.QueueName == "" {
 		return 0, ErrInvalidQueue
 	}
@@ -436,7 +411,7 @@ func enqueueCore(ctx context.Context, qe queryExecer, p EnqueueParams, c *Client
 	traceContext := injectTraceContext(ctx)
 
 	if p.AvailableAt == nil {
-		// P0 #4: Use DB NOW() for immediate jobs to avoid clock skew.
+		// Use DB NOW() for immediate jobs to avoid clock skew.
 		err = qe.QueryRowContext(ctx,
 			`WITH job AS (
 				INSERT INTO pgqueue_jobs(queue_name, payload, status, attempts, max_attempts, available_at, trace_context)
@@ -461,15 +436,9 @@ func enqueueCore(ctx context.Context, qe queryExecer, p EnqueueParams, c *Client
 		return 0, fmt.Errorf("pgqueue: enqueue: %w", err)
 	}
 
-	if c != nil {
-		c.emit(ctx, EventEnqueue, map[string]any{"id": id, "queue": p.QueueName})
-	}
+	c.emit(ctx, EventEnqueue, map[string]any{"id": id, "queue": p.QueueName})
 	return id, nil
 }
-
-// ---------------------------------------------------------------------------
-// Claim (P1 #7: bool return for empty queue)
-// ---------------------------------------------------------------------------
 
 // Claim atomically claims the next available job.
 // Returns (job, true, nil) on success, (nil, false, nil) when no job is available.
@@ -564,10 +533,6 @@ func (c *Client) hasDueJob(ctx context.Context, queueName string) (bool, error) 
 	return due, err
 }
 
-// ---------------------------------------------------------------------------
-// Ack (P0 #2: strict state guard + rows affected)
-// ---------------------------------------------------------------------------
-
 // Ack marks the job a handler holds as done. Like Heartbeat it acts only on the
 // claim job describes, and returns ErrJobNotFound once that claim is gone: the job
 // finished, or the reaper requeued it and another claim may be running it.
@@ -605,18 +570,12 @@ func ackCore(ctx context.Context, exec execer, job Job, c *Client) error {
 		return fmt.Errorf("pgqueue: ack id=%d: %w", id, ErrJobNotFound)
 	}
 
-	if c != nil {
-		c.emit(ctx, EventAck, map[string]any{"id": id})
-	}
+	c.emit(ctx, EventAck, map[string]any{"id": id})
 	return nil
 }
 
-// ---------------------------------------------------------------------------
-// Retry (P0 #2 + #3: state guard, attempts check, zombie prevention)
-// ---------------------------------------------------------------------------
-
 // Retry moves the job a handler holds back to pending with a delay.
-// If the job has exhausted its attempts, it is moved to failed instead (P0 #3).
+// If the job has exhausted its attempts, it is moved to failed instead.
 // It acts only on the claim job describes, and returns ErrJobNotFound once that
 // claim is gone.
 func (c *Client) Retry(ctx context.Context, job Job, delay time.Duration, cause error) error {
@@ -671,15 +630,9 @@ func retryCore(ctx context.Context, exec execer, job Job, delay time.Duration, c
 		return fmt.Errorf("pgqueue: retry id=%d: %w", id, ErrJobNotFound)
 	}
 
-	if c != nil {
-		c.emit(ctx, EventRetry, map[string]any{"id": id})
-	}
+	c.emit(ctx, EventRetry, map[string]any{"id": id})
 	return nil
 }
-
-// ---------------------------------------------------------------------------
-// Fail (P0 #2: strict state guard + rows affected)
-// ---------------------------------------------------------------------------
 
 // Fail marks the job a handler holds as permanently failed. It acts only on the
 // claim job describes, and returns ErrJobNotFound once that claim is gone.
@@ -726,15 +679,9 @@ func failCore(ctx context.Context, exec execer, job Job, cause error, c *Client)
 		return fmt.Errorf("pgqueue: fail id=%d: %w", id, ErrJobNotFound)
 	}
 
-	if c != nil {
-		c.emit(ctx, EventFail, map[string]any{"id": id})
-	}
+	c.emit(ctx, EventFail, map[string]any{"id": id})
 	return nil
 }
-
-// ---------------------------------------------------------------------------
-// ReapStuckJobs (P0 #1)
-// ---------------------------------------------------------------------------
 
 // ReapStuckJobs reclaims jobs of every queue stuck in processing beyond
 // visibilityTimeout. Jobs with remaining attempts are requeued to pending;
@@ -814,10 +761,6 @@ func (c *Client) Reap(ctx context.Context, p ReapParams) (ReapResult, error) {
 	return result, nil
 }
 
-// ---------------------------------------------------------------------------
-// ListJobs (P1 #6: params struct)
-// ---------------------------------------------------------------------------
-
 // ListJobs returns jobs matching the given filters.
 func (c *Client) ListJobs(ctx context.Context, p ListJobsParams) ([]Job, error) {
 	if c == nil || c.db == nil {
@@ -834,42 +777,14 @@ func (c *Client) ListJobs(ctx context.Context, p ListJobsParams) ([]Job, error) 
 		return nil, ErrSearchTooLong
 	}
 
-	// Build query dynamically based on optional filters.
+	where, args := p.filter()
+	args = append(args, p.Limit)
 	query := `SELECT id, queue_name, payload, status, attempts, max_attempts, claims, available_at,
 	                 claimed_by, claimed_at, done_at, last_error, created_at, updated_at
-	          FROM pgqueue_jobs WHERE 1=1`
-	args := make([]any, 0, 4)
-	argIdx := 1
-
-	if p.QueueName != "" {
-		query += fmt.Sprintf(" AND queue_name = $%d", argIdx)
-		args = append(args, p.QueueName)
-		argIdx++
-	}
-	if p.Status != "" {
-		query += fmt.Sprintf(" AND status = $%d", argIdx)
-		args = append(args, string(p.Status))
-		argIdx++
-	}
-	if p.Search != "" {
-		// Security: search term is bound as a parameter. Never interpolate user input into SQL text.
-		query += fmt.Sprintf(
-			" AND (queue_name ILIKE $%d OR encode(payload, 'escape') ILIKE $%d OR COALESCE(last_error, '') ILIKE $%d)",
-			argIdx, argIdx, argIdx,
-		)
-		args = append(args, "%"+p.Search+"%")
-		argIdx++
-	}
-
-	query += " ORDER BY id DESC"
-
-	query += fmt.Sprintf(" LIMIT $%d", argIdx)
-	args = append(args, p.Limit)
-	argIdx++
-
+	          FROM pgqueue_jobs ` + where + fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args))
 	if p.Offset > 0 {
-		query += fmt.Sprintf(" OFFSET $%d", argIdx)
 		args = append(args, p.Offset)
+		query += fmt.Sprintf(" OFFSET $%d", len(args))
 	}
 
 	rows, err := c.db.QueryContext(ctx, query, args...)
@@ -897,6 +812,27 @@ func (c *Client) ListJobs(ctx context.Context, p ListJobsParams) ([]Job, error) 
 	return jobs, nil
 }
 
+// filter returns the WHERE clause of p and its arguments. User input is always bound
+// as a parameter, never written into the SQL text.
+func (p ListJobsParams) filter() (string, []any) {
+	where := "WHERE 1=1"
+	var args []any
+	add := func(condition string, value any) {
+		args = append(args, value)
+		where += " AND " + strings.ReplaceAll(condition, "$n", fmt.Sprintf("$%d", len(args)))
+	}
+	if p.QueueName != "" {
+		add("queue_name = $n", p.QueueName)
+	}
+	if p.Status != "" {
+		add("status = $n", string(p.Status))
+	}
+	if p.Search != "" {
+		add("(queue_name ILIKE $n OR encode(payload, 'escape') ILIKE $n OR COALESCE(last_error, '') ILIKE $n)", "%"+p.Search+"%")
+	}
+	return where, args
+}
+
 // CountJobs returns the number of jobs matching optional filters.
 func (c *Client) CountJobs(ctx context.Context, p ListJobsParams) (int64, error) {
 	if c == nil || c.db == nil {
@@ -910,30 +846,9 @@ func (c *Client) CountJobs(ctx context.Context, p ListJobsParams) (int64, error)
 		return 0, ErrSearchTooLong
 	}
 
-	query := `SELECT COUNT(*) FROM pgqueue_jobs WHERE 1=1`
-	args := make([]any, 0, 4)
-	argIdx := 1
-
-	if p.QueueName != "" {
-		query += fmt.Sprintf(" AND queue_name = $%d", argIdx)
-		args = append(args, p.QueueName)
-		argIdx++
-	}
-	if p.Status != "" {
-		query += fmt.Sprintf(" AND status = $%d", argIdx)
-		args = append(args, string(p.Status))
-		argIdx++
-	}
-	if p.Search != "" {
-		query += fmt.Sprintf(
-			" AND (queue_name ILIKE $%d OR encode(payload, 'escape') ILIKE $%d OR COALESCE(last_error, '') ILIKE $%d)",
-			argIdx, argIdx, argIdx,
-		)
-		args = append(args, "%"+p.Search+"%")
-	}
-
+	where, args := p.filter()
 	var total int64
-	if err := c.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pgqueue_jobs `+where, args...).Scan(&total); err != nil {
 		return 0, fmt.Errorf("pgqueue: count jobs: %w", err)
 	}
 	return total, nil
@@ -1051,10 +966,6 @@ func (c *Client) DeleteJob(ctx context.Context, id int64) error {
 	return fmt.Errorf("pgqueue: delete job id=%d: %w", id, ErrJobNotFound)
 }
 
-// ---------------------------------------------------------------------------
-// Purge (P2 #13)
-// ---------------------------------------------------------------------------
-
 // Purge deletes old jobs matching the given status and age.
 // Returns the number of deleted rows.
 func (c *Client) Purge(ctx context.Context, p PurgeParams) (int64, error) {
@@ -1089,10 +1000,6 @@ func (c *Client) Purge(ctx context.Context, p PurgeParams) (int64, error) {
 	return n, nil
 }
 
-// ---------------------------------------------------------------------------
-// Backoff helpers (P2 #11)
-// ---------------------------------------------------------------------------
-
 // ExponentialBackoff returns a delay using exponential backoff with full jitter.
 // base is the initial delay, attempt is 1-indexed.
 // Formula: random(0, min(cap, base * 2^(attempt-1)))
@@ -1110,15 +1017,6 @@ func ExponentialBackoff(base time.Duration, attempt int, cap time.Duration) time
 		return 0
 	}
 	return time.Duration(rand.Int64N(int64(maxDelay)))
-}
-
-// ---------------------------------------------------------------------------
-// Constant-time token compare helper (P1 #9)
-// ---------------------------------------------------------------------------
-
-// secureTokenEqual performs a constant-time comparison of two token strings.
-func secureTokenEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // joinContextErr keeps the context error next to a commit failure. When the

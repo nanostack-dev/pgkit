@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	qpkg "github.com/nanostack-dev/pgkit/queue"
 )
 
 func holdAdvisoryLocks(t *testing.T, ctx context.Context, db *sql.DB, statements ...string) *sql.Conn {
@@ -91,18 +89,10 @@ func TestLocksListAdvisoryLocksWithTheirKeys(t *testing.T) {
 		}
 	}
 
-	var summary struct {
-		AdvisoryLocks int `json:"advisory_locks"`
-	}
-	getJSON(t, server.URL+"/api/dashboard/queue/summary", http.StatusOK, &summary)
-	if summary.AdvisoryLocks != 6 {
-		t.Fatalf("summary advisory_locks = %d", summary.AdvisoryLocks)
-	}
-
-	var legacy []qpkg.AdvisoryLock
-	getJSON(t, server.URL+"/api/dashboard/queue/locks", http.StatusOK, &legacy)
-	if len(legacy) != 6 {
-		t.Fatalf("legacy locks = %+v", legacy)
+	var overview overviewResponse
+	getJSON(t, server.URL+"/api/dashboard/overview", http.StatusOK, &overview)
+	if overview.Queue.Summary.AdvisoryLocks != 6 {
+		t.Fatalf("overview advisory_locks = %d", overview.Queue.Summary.AdvisoryLocks)
 	}
 
 	raw := getMap(t, locksURL, http.StatusOK)

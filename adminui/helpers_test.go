@@ -4,9 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -71,19 +71,10 @@ func requireErrorBody(t *testing.T, target string, wantStatus int, wantMessage s
 	}
 }
 
-func sortedKeys(values map[string]any) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 func requireKeys(t *testing.T, label string, values map[string]any, want ...string) {
 	t.Helper()
 	slices.Sort(want)
-	if got := sortedKeys(values); !slices.Equal(got, want) {
+	if got := slices.Sorted(maps.Keys(values)); !slices.Equal(got, want) {
 		t.Fatalf("%s keys = %v, want %v", label, got, want)
 	}
 }

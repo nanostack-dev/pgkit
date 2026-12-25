@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -528,8 +527,6 @@ func TestASignalPayloadThatNoLongerDecodesFailsTheRun(t *testing.T) {
 		t.Fatalf("message = %q", runErr.Message)
 	}
 }
-
-var _ = sql.ErrNoRows
 
 func TestASignalSentAfterTheReceiveTimedOutIsNotReceived(t *testing.T) {
 	h := newHarness(t)
