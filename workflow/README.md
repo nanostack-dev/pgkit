@@ -284,6 +284,7 @@ key run and name) and `pgworkflow_signals`, created by `EnsureSchema`
 - **Reconciling.** Each worker periodically fails unfinished runs no activation can
   finish: their job failed (attempts exhausted by crashes or reaps), was settled
   outside the runtime, or was deleted. `OnRunFailed` is called for them too.
+  If a failed run cannot be read, the client logs a warning with the run ID instead.
 
 The queue primitives this relies on are documented with the queue in the
 [repository README](../README.md).

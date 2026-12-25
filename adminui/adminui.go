@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,6 +44,7 @@ type UI struct {
 	listLimit       int
 	assets          *staticAssets
 	server          *http.Server
+	logger          qpkg.Logger
 }
 
 type Options struct {
@@ -53,6 +55,9 @@ type Options struct {
 	Limit           int
 	Workflow        *workflow.Client
 	Assets          fs.FS
+	// Logger receives the cause of every 5xx response. Without one, the logger
+	// of the queue client does.
+	Logger qpkg.Logger
 }
 
 type queueSummary struct {
@@ -185,6 +190,7 @@ func New(queue *qpkg.Client, opts Options) (*UI, error) {
 		enableMutations: enableMutations,
 		listLimit:       limit,
 		assets:          newStaticAssets(assets),
+		logger:          opts.Logger,
 	}, nil
 }
 
@@ -222,12 +228,27 @@ func (u *UI) Handler() http.Handler {
 // ListenAndServe serves the UI until Shutdown and then returns nil. Like
 // http.Server, a UI that was shut down does not start again.
 func (u *UI) ListenAndServe(addr string) error {
+	listener, err := Listen(context.Background(), addr)
+	if err != nil {
+		return err
+	}
+	return u.Serve(listener)
+}
+
+// Listen opens addr for Serve. An empty addr is the default address.
+func Listen(ctx context.Context, addr string) (net.Listener, error) {
 	if addr == "" {
 		addr = defaultAdminServerAddr
 	}
-	u.server.Addr = addr
+	var config net.ListenConfig
+	return config.Listen(ctx, "tcp", addr)
+}
+
+// Serve serves the UI on listener until Shutdown and then returns nil. It
+// closes the listener.
+func (u *UI) Serve(listener net.Listener) error {
 	u.server.Handler = u.Handler()
-	if err := u.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := u.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
@@ -259,7 +280,7 @@ func (u *UI) handleQueueJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs, err := u.buildQueueJobs(r.Context(), params)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, jobs)
@@ -287,7 +308,7 @@ func (u *UI) handleEnqueueJob(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := u.queue.Enqueue(r.Context(), params)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
@@ -300,12 +321,12 @@ func (u *UI) handleReplayJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := u.queue.ReplayJob(r.Context(), id); err != nil {
-		writeJobMutationError(w, err, errNotReplayable)
+		u.writeJobMutationError(w, r, err, errNotReplayable)
 		return
 	}
 	job, err := u.queue.GetJob(r.Context(), id)
 	if err != nil {
-		writeJobMutationError(w, err, errJobNotFound)
+		u.writeJobMutationError(w, r, err, errJobNotFound)
 		return
 	}
 	writeJSON(w, http.StatusOK, toQueueJob(*job))
@@ -318,20 +339,20 @@ func (u *UI) handleDeleteJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := u.queue.DeleteJob(r.Context(), id); err != nil {
-		writeJobMutationError(w, err, errJobNotFound)
+		u.writeJobMutationError(w, r, err, errJobNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeJobMutationError(w http.ResponseWriter, err error, notFound error) {
+func (u *UI) writeJobMutationError(w http.ResponseWriter, r *http.Request, err error, notFound error) {
 	switch {
 	case errors.Is(err, qpkg.ErrJobNotFound):
 		writeError(w, http.StatusNotFound, notFound)
 	case errors.Is(err, qpkg.ErrJobBusy):
 		writeError(w, http.StatusConflict, errJobBusy)
 	default:
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 	}
 }
 
@@ -350,18 +371,18 @@ func (u *UI) mutateWorkflowRun(w http.ResponseWriter, r *http.Request, mutate fu
 	}
 	runID := strings.TrimSpace(r.PathValue("id"))
 	if err := mutate(r.Context(), runID); err != nil {
-		writeWorkflowError(w, err)
+		u.writeWorkflowError(w, r, err)
 		return
 	}
 	run, err := u.workflow.GetRun(r.Context(), runID)
 	if err != nil {
-		writeWorkflowError(w, err)
+		u.writeWorkflowError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toWorkflowRun(run))
 }
 
-func writeWorkflowError(w http.ResponseWriter, err error) {
+func (u *UI) writeWorkflowError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, workflow.ErrRunNotFound):
 		writeError(w, http.StatusNotFound, errRunNotFound)
@@ -370,7 +391,7 @@ func writeWorkflowError(w http.ResponseWriter, err error) {
 	case errors.Is(err, workflow.ErrRunFinished):
 		writeError(w, http.StatusConflict, workflow.ErrRunFinished)
 	default:
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 	}
 }
 
@@ -568,4 +589,21 @@ func writeError(w http.ResponseWriter, status int, err error) {
 		message = http.StatusText(status)
 	}
 	writeJSON(w, status, map[string]any{"error": message})
+}
+
+// writeServerError logs err and answers 500. An error that follows from the
+// client leaving is no server failure, so it logs at debug level.
+func (u *UI) writeServerError(w http.ResponseWriter, r *http.Request, err error) {
+	logger := u.logger
+	if logger == nil {
+		logger = u.queue.Logger()
+	}
+	log := logger.Error
+	if errors.Is(r.Context().Err(), context.Canceled) {
+		log = logger.Debug
+	}
+	log(r.Context(), "admin UI request failed", map[string]any{
+		"method": r.Method, "path": r.URL.Path, "error": err.Error(),
+	})
+	writeError(w, http.StatusInternalServerError, err)
 }

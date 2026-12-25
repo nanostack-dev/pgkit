@@ -83,7 +83,7 @@ func (u *UI) handleQueueQueues(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -101,7 +101,7 @@ func (u *UI) handleQueueJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, row.detail())

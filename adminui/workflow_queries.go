@@ -196,7 +196,7 @@ func (u *UI) handleWorkflowWorkflows(w http.ResponseWriter, r *http.Request) {
 		var err error
 		items, err = queryWorkflowSummaries(r.Context(), u.queue.DB())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
+			u.writeServerError(w, r, err)
 			return
 		}
 	}
@@ -227,7 +227,7 @@ func (u *UI) handleWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := queryRunList(r.Context(), u.queue.DB(), filter, page)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -240,7 +240,7 @@ func (u *UI) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := u.buildWorkflowRunDetail(r.Context(), strings.TrimSpace(r.PathValue("id")))
 	if err != nil {
-		writeWorkflowError(w, err)
+		u.writeWorkflowError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -253,7 +253,7 @@ func (u *UI) handleWorkflowRunTree(w http.ResponseWriter, r *http.Request) {
 	}
 	tree, err := queryRunTree(r.Context(), u.queue.DB(), strings.TrimSpace(r.PathValue("id")))
 	if err != nil {
-		writeWorkflowError(w, err)
+		u.writeWorkflowError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tree)

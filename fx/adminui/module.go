@@ -2,6 +2,7 @@ package adminuifx
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/nanostack-dev/pgkit/adminui"
 	qpkg "github.com/nanostack-dev/pgkit/queue"
@@ -32,13 +33,25 @@ func Module(opts Options) fx.Option {
 			}
 			return adminui.New(p.Queue, uiOptions)
 		}),
-		fx.Invoke(func(lc fx.Lifecycle, ui *adminui.UI) {
+		fx.Invoke(func(lc fx.Lifecycle, ui *adminui.UI, queue *qpkg.Client) {
 			if !opts.StartServer {
 				return
 			}
 			lc.Append(fx.Hook{
-				OnStart: func(context.Context) error {
-					go func() { _ = ui.ListenAndServe(opts.Addr) }()
+				OnStart: func(ctx context.Context) error {
+					listener, err := adminui.Listen(ctx, opts.Addr)
+					if err != nil {
+						return fmt.Errorf("pgkit adminui: listen: %w", err)
+					}
+					go func() {
+						if err := ui.Serve(listener); err != nil {
+							logger := opts.UIOptions.Logger
+							if logger == nil {
+								logger = queue.Logger()
+							}
+							logger.Error(context.Background(), "admin UI server stopped", map[string]any{"error": err.Error()})
+						}
+					}()
 					return nil
 				},
 				OnStop: func(ctx context.Context) error {

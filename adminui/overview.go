@@ -52,7 +52,7 @@ func (u *UI) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
+		u.writeServerError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, response)

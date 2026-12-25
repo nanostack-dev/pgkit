@@ -323,6 +323,54 @@ func TestARunWhoseJobWasDeletedFails(t *testing.T) {
 	}
 }
 
+// The trigger removes a run as soon as it fails, so the read that follows the
+// commit cannot find it.
+const deleteFailedRuns = `
+CREATE FUNCTION delete_failed_run() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM pgworkflow_runs WHERE id = NEW.id;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER delete_failed_run AFTER UPDATE ON pgworkflow_runs
+FOR EACH ROW WHEN (NEW.status = 'failed') EXECUTE FUNCTION delete_failed_run()`
+
+func TestAFailedRunThatCannotBeReadIsLogged(t *testing.T) {
+	const message = "workflow run failed, but OnRunFailed was not called"
+	for name, fail := range map[string]func(h *harness, config WorkerConfig){
+		"executed": func(h *harness, config WorkerConfig) {
+			flow := Define("unreadable", func(*Context, struct{}) (int, error) { return 0, errors.New("refused") })
+			h.startWorkerWith(workerOptions{config: config}, flow)
+			mustStart(h, flow, struct{}{})
+		},
+		"orphaned": func(h *harness, config WorkerConfig) {
+			mustStart(h, approvalFlow("unreadable", Forever), struct{}{})
+			h.exec(`DELETE FROM pgqueue_jobs`)
+			if err := h.client.failOrphanedRuns(h.ctx, config.OnRunFailed); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			logs := &recordingLogger{}
+			h.client.SetLogger(logs)
+			h.exec(deleteFailedRuns)
+
+			fail(h, WorkerConfig{OnRunFailed: func(_ context.Context, run RunInfo) {
+				t.Errorf("OnRunFailed got a run that cannot be read: %+v", run)
+			}})
+
+			deadline := time.Now().Add(10 * time.Second)
+			for !logs.has(message) {
+				if time.Now().After(deadline) {
+					t.Fatalf("logs = %v, want %q", logs.messages(), message)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
+	}
+}
+
 func TestFailingOrphanedRunsReportsAnInterruptedRead(t *testing.T) {
 	t.Parallel()
 	url := newDatabase(t)
