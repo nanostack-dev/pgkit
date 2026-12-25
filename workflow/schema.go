@@ -6,32 +6,48 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/nanostack-dev/pgkit/pglock"
 )
 
 const schemaVersion = 1
 
+var schemaLockKey = pglock.KeyHash("workflow schema")
+
 // EnsureSchema creates the pgworkflow_* tables and applies pending migrations. It
 // does not touch the workflow_* tables of the earlier DAG-based package; drop those
-// once their runs no longer matter.
+// once their runs no longer matter. Replicas may call it at the same time: they take
+// turns on an advisory lock.
 func (c *Client) EnsureSchema(ctx context.Context) error {
-	if _, err := c.db.ExecContext(ctx,
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("workflow: begin migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaLockKey); err != nil {
+		return fmt.Errorf("workflow: lock schema: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS pgworkflow_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
 		return fmt.Errorf("workflow: create meta table: %w", err)
 	}
 	var current int
-	err := c.db.QueryRowContext(ctx, `SELECT value::int FROM pgworkflow_meta WHERE key = 'schema_version'`).Scan(&current)
+	err = tx.QueryRowContext(ctx, `SELECT value::int FROM pgworkflow_meta WHERE key = 'schema_version'`).Scan(&current)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("workflow: read schema version: %w", err)
 	}
 	if current < 1 {
-		if _, err := c.db.ExecContext(ctx, schemaV1); err != nil {
+		if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
 			return fmt.Errorf("workflow: migrate to schema 1: %w", err)
 		}
 	}
-	if _, err := c.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 INSERT INTO pgworkflow_meta (key, value) VALUES ('schema_version', $1)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, fmt.Sprint(schemaVersion)); err != nil {
 		return fmt.Errorf("workflow: record schema version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("workflow: commit migration: %w", err)
 	}
 	return nil
 }

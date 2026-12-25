@@ -297,8 +297,8 @@ LIMIT 100`)
 		}
 		orphans = append(orphans, found)
 	}
-	if err := rows.Close(); err != nil {
-		return err
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("workflow: read orphaned runs: %w", err)
 	}
 	for _, found := range orphans {
 		failed, err := c.failOrphanedRun(ctx, found.runID, orphanMessage(found.jobStatus, found.lastError))

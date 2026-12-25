@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -319,6 +320,35 @@ func TestARunWhoseJobWasDeletedFails(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("OnRunFailed was not called for a reconciled run")
+	}
+}
+
+func TestFailingOrphanedRunsReportsAnInterruptedRead(t *testing.T) {
+	t.Parallel()
+	url := newDatabase(t)
+	h := newHarnessOn(t, openPGX(t, url+"&enable_hashjoin=off&enable_mergejoin=off"), url)
+	flow := approvalFlow("interrupted", Forever)
+	readable := mustStart(h, flow, struct{}{})
+	unreadable := mustStart(h, flow, struct{}{})
+	h.exec(`DELETE FROM pgqueue_jobs`)
+	h.exec(`UPDATE pgworkflow_runs SET created_at = NOW() + INTERVAL '1 hour' WHERE id = $1`, unreadable.ID)
+	h.exec(`
+CREATE FUNCTION fail_if(unreadable BOOLEAN, id TEXT) RETURNS TEXT LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    IF unreadable AND current_query() LIKE '%LIMIT 100%' THEN RAISE EXCEPTION 'read interrupted'; END IF;
+    RETURN id;
+END $$`)
+	h.exec(`ALTER TABLE pgworkflow_runs RENAME TO stored_runs`)
+	h.exec(`
+CREATE VIEW pgworkflow_runs AS
+SELECT fail_if(created_at > NOW(), id) AS id, workflow, version, key, status, input, output, error, timed_out,
+       parent_run_id, parent_step, job_id, lease, deadline_at, wake_at, created_at, started_at, completed_at, updated_at
+FROM stored_runs`)
+
+	var reported []string
+	err := h.client.failOrphanedRuns(h.ctx, func(_ context.Context, run RunInfo) { reported = append(reported, run.ID) })
+	if err == nil || !strings.Contains(err.Error(), "read interrupted") {
+		t.Fatalf("err = %v, want the read error (readable run %s, reported %v)", err, readable.ID, reported)
 	}
 }
 
