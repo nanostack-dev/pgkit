@@ -473,12 +473,22 @@ func enqueueCore(ctx context.Context, qe queryExecer, p EnqueueParams, c *Client
 
 // Claim atomically claims the next available job.
 // Returns (job, true, nil) on success, (nil, false, nil) when no job is available.
+// A read looks for a due job first, so an empty queue costs one statement and no
+// claim transaction.
 func (c *Client) Claim(ctx context.Context, queueName, worker string) (job *Job, found bool, err error) {
 	if c == nil || c.db == nil {
 		return nil, false, ErrNilDB
 	}
 	if queueName == "" {
 		return nil, false, ErrInvalidQueue
+	}
+
+	due, dueErr := c.hasDueJob(ctx, queueName)
+	if dueErr != nil {
+		return nil, false, fmt.Errorf("pgqueue: look for a due job: %w", joinContextErr(ctx, dueErr))
+	}
+	if !due {
+		return nil, false, nil
 	}
 
 	tx, txErr := c.db.BeginTx(ctx, nil)
@@ -536,6 +546,22 @@ func (c *Client) Claim(ctx context.Context, queueName, worker string) (job *Job,
 
 	c.emit(ctx, EventClaim, map[string]any{"id": j.ID, "queue": queueName, "worker": worker})
 	return j, true, nil
+}
+
+func (c *Client) hasDueJob(ctx context.Context, queueName string) (bool, error) {
+	var due bool
+	err := c.db.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1
+			FROM pgqueue_jobs
+			WHERE queue_name = $1
+			  AND status = 'pending'
+			  AND available_at <= NOW()
+			  AND attempts < max_attempts
+		 )`,
+		queueName,
+	).Scan(&due)
+	return due, err
 }
 
 // ---------------------------------------------------------------------------

@@ -102,6 +102,9 @@ client.ListenWith(func(ctx context.Context) (*pgx.Conn, error) {
 })
 ```
 
+A scan of an empty queue is one read: `Claim` opens its transaction only when a
+job is due.
+
 `Worker.Ready()` closes after the first scan in which every claim succeeded with
 the listener up; from then on a newly claimable job wakes the worker.
 
