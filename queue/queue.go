@@ -11,6 +11,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"time"
+
+	"github.com/nanostack-dev/pgkit/pglock"
 )
 
 // ---------------------------------------------------------------------------
@@ -270,65 +272,71 @@ func (c *Client) emit(ctx context.Context, kind EventKind, meta map[string]any) 
 // ---------------------------------------------------------------------------
 
 // EnsureSchema creates the pgqueue tables and applies incremental migrations.
+// Replicas may call it at the same time: they take turns on an advisory lock. Each
+// migration commits on its own, so its table locks end before the next one starts.
 func (c *Client) EnsureSchema(ctx context.Context) error {
 	if c == nil || c.db == nil {
 		return ErrNilDB
 	}
+	for {
+		current, err := c.migrateOnce(ctx)
+		if err != nil || current {
+			return err
+		}
+	}
+}
 
-	// Create meta table for version tracking.
-	if _, err := c.db.ExecContext(ctx, `
+var schemaLockKey = pglock.KeyHash("queue schema")
+
+var migrations = [schemaVersion]func(context.Context, execer) error{migrateV1, migrateV2, migrateV3, migrateV4}
+
+// migrateOnce applies the next pending migration, or reports that none is left.
+func (c *Client) migrateOnce(ctx context.Context) (current bool, err error) {
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, fmt.Errorf("pgqueue: begin migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaLockKey); err != nil {
+		return false, fmt.Errorf("pgqueue: lock schema: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS pgqueue_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 )`); err != nil {
-		return fmt.Errorf("pgqueue: create meta table: %w", err)
+		return false, fmt.Errorf("pgqueue: create meta table: %w", err)
 	}
 
-	// Read current version.
-	var currentVersion int
-	err := c.db.QueryRowContext(ctx,
+	var version int
+	err = tx.QueryRowContext(ctx,
 		`SELECT value::int FROM pgqueue_meta WHERE key = 'schema_version'`,
-	).Scan(&currentVersion)
+	).Scan(&version)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("pgqueue: read schema version: %w", err)
+		return false, fmt.Errorf("pgqueue: read schema version: %w", err)
+	}
+	if version >= schemaVersion {
+		return true, nil
 	}
 
-	// Apply migrations in order.
-	if currentVersion < 1 {
-		if err := c.migrateV1(ctx); err != nil {
-			return err
-		}
+	if err := migrations[version](ctx, tx); err != nil {
+		return false, err
 	}
-	if currentVersion < 2 {
-		if err := c.migrateV2(ctx); err != nil {
-			return err
-		}
-	}
-	if currentVersion < 3 {
-		if err := c.migrateV3(ctx); err != nil {
-			return err
-		}
-	}
-	if currentVersion < 4 {
-		if err := c.migrateV4(ctx); err != nil {
-			return err
-		}
-	}
-
-	// Upsert version.
-	if _, err := c.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 INSERT INTO pgqueue_meta (key, value) VALUES ('schema_version', $1)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-		fmt.Sprintf("%d", schemaVersion),
+		fmt.Sprintf("%d", version+1),
 	); err != nil {
-		return fmt.Errorf("pgqueue: upsert schema version: %w", err)
+		return false, fmt.Errorf("pgqueue: upsert schema version: %w", err)
 	}
-
-	return nil
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("pgqueue: commit migration: %w", err)
+	}
+	return false, nil
 }
 
-func (c *Client) migrateV1(ctx context.Context) error {
-	_, err := c.db.ExecContext(ctx, `
+func migrateV1(ctx context.Context, db execer) error {
+	_, err := db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS pgqueue_jobs (
     id BIGSERIAL PRIMARY KEY,
     queue_name TEXT NOT NULL,
@@ -362,8 +370,8 @@ WHERE status = 'processing';
 
 // migrateV2 adds the claim counter that fences handlers. Unlike attempts, which
 // a replay resets and a snooze refunds, it only grows.
-func (c *Client) migrateV2(ctx context.Context) error {
-	if _, err := c.db.ExecContext(ctx, `ALTER TABLE pgqueue_jobs ADD COLUMN IF NOT EXISTS claims INTEGER NOT NULL DEFAULT 0`); err != nil {
+func migrateV2(ctx context.Context, db execer) error {
+	if _, err := db.ExecContext(ctx, `ALTER TABLE pgqueue_jobs ADD COLUMN IF NOT EXISTS claims INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return fmt.Errorf("pgqueue: migrate v2: %w", err)
 	}
 	return nil
@@ -371,8 +379,8 @@ func (c *Client) migrateV2(ctx context.Context) error {
 
 // migrateV3 adds the W3C trace context of the enqueuing span. Jobs enqueued
 // without one, or before this migration, keep NULL and start a new trace.
-func (c *Client) migrateV3(ctx context.Context) error {
-	if _, err := c.db.ExecContext(ctx, `ALTER TABLE pgqueue_jobs ADD COLUMN IF NOT EXISTS trace_context JSONB`); err != nil {
+func migrateV3(ctx context.Context, db execer) error {
+	if _, err := db.ExecContext(ctx, `ALTER TABLE pgqueue_jobs ADD COLUMN IF NOT EXISTS trace_context JSONB`); err != nil {
 		return fmt.Errorf("pgqueue: migrate v3: %w", err)
 	}
 	return nil
@@ -380,8 +388,8 @@ func (c *Client) migrateV3(ctx context.Context) error {
 
 // migrateV4 indexes finished jobs by age, so that PurgeFinished finds expired
 // jobs without scanning the table.
-func (c *Client) migrateV4(ctx context.Context) error {
-	if _, err := c.db.ExecContext(ctx, `
+func migrateV4(ctx context.Context, db execer) error {
+	if _, err := db.ExecContext(ctx, `
 CREATE INDEX IF NOT EXISTS idx_pgqueue_finished
 ON pgqueue_jobs(status, updated_at)
 WHERE status IN ('done', 'failed')`); err != nil {

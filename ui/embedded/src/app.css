@@ -14,7 +14,6 @@
 	--fg-muted: oklch(0.44 0 0);
 	--fg-subtle: oklch(0.56 0 0);
 	--accent: oklch(0.52 0.19 262);
-	--accent-fg: oklch(0.99 0 0);
 	--focus: oklch(0.6 0.19 262);
 	--overlay: oklch(0.15 0 0 / 0.32);
 
@@ -40,7 +39,6 @@
 	--shadow-card: 0 1px 2px oklch(0 0 0 / 0.04);
 
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
 	--tabbar-height: 3.5rem;
@@ -60,7 +58,6 @@
 	--fg-muted: oklch(0.74 0 0);
 	--fg-subtle: oklch(0.62 0 0);
 	--accent: oklch(0.68 0.16 262);
-	--accent-fg: oklch(0.16 0 0);
 	--focus: oklch(0.7 0.16 262);
 	--overlay: oklch(0 0 0 / 0.6);
 
@@ -99,8 +96,6 @@
 	--color-fg: var(--fg);
 	--color-muted: var(--fg-muted);
 	--color-subtle: var(--fg-subtle);
-	--color-accent: var(--accent);
-	--color-accent-fg: var(--accent-fg);
 	--color-focus: var(--focus);
 	--color-ok: var(--ok);
 	--color-ok-soft: var(--ok-soft);
@@ -116,7 +111,6 @@
 	--color-idle-soft: var(--idle-soft);
 
 	--ease-out: var(--ease-out);
-	--ease-in-out: var(--ease-in-out);
 	--ease-drawer: var(--ease-drawer);
 	--shadow-popover: var(--shadow-popover);
 	--shadow-card: var(--shadow-card);
@@ -223,23 +217,6 @@
 		transform: scale(0.97);
 	}
 
-	.tooltip-popup {
-		transform-origin: var(--transform-origin);
-		transition:
-			opacity 125ms var(--ease-out),
-			transform 125ms var(--ease-out);
-	}
-
-	.tooltip-popup[data-starting-style],
-	.tooltip-popup[data-ending-style] {
-		opacity: 0;
-		transform: scale(0.97);
-	}
-
-	.tooltip-popup[data-instant] {
-		transition-duration: 0ms;
-	}
-
 	.backdrop {
 		transition: opacity 200ms var(--ease-out);
 	}
@@ -332,10 +309,6 @@
 		opacity: 0;
 	}
 
-	.scroll-fade-x {
-		mask-image: linear-gradient(to right, transparent 0, black 0.75rem, black calc(100% - 1.5rem), transparent 100%);
-	}
-
 	.no-scrollbar {
 		scrollbar-width: none;
 	}
@@ -393,8 +366,6 @@
 
 	.popup[data-starting-style],
 	.popup[data-ending-style],
-	.tooltip-popup[data-starting-style],
-	.tooltip-popup[data-ending-style],
 	.modal[data-starting-style],
 	.modal[data-ending-style] {
 		transform: none;

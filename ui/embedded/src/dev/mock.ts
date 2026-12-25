@@ -35,7 +35,7 @@ export async function mockResponse(method: string, path: string, _body: unknown)
 	if (method !== 'GET') {
 		if (!data.config.mutations_enabled) throw new ApiError(405, 'This action is disabled on this server.');
 		if (route === 'queue/jobs') return { id: 9_999 };
-		if (method === 'DELETE') return undefined;
+		if (method === 'DELETE') return null;
 		const runId = route.match(/^workflow\/runs\/([^/]+)\//)?.[1];
 		if (runId) return data.details.get(decodeURIComponent(runId))?.run;
 		return data.jobs[0];

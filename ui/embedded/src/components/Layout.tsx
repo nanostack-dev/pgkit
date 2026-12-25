@@ -79,16 +79,14 @@ export function SectionLink({ to, children }: { to: string; children: ReactNode 
 export function LiveIndicator({
 	updatedAt,
 	error,
-	paused = false,
 }: {
 	updatedAt: number;
 	error: boolean;
-	paused?: boolean;
 }) {
 	const now = useClientNow();
 	const stale = updatedAt > 0 && now - updatedAt > 30_000;
-	const label = error ? 'Reconnecting' : paused ? 'Paused' : stale ? 'Stale' : 'Live';
-	const tone = error ? 'bg-bad' : paused || stale ? 'bg-idle' : 'bg-ok';
+	const label = error ? 'Reconnecting' : stale ? 'Stale' : 'Live';
+	const tone = error ? 'bg-bad' : stale ? 'bg-idle' : 'bg-ok';
 	return (
 		<span
 			className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-muted"

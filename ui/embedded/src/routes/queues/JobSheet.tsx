@@ -18,6 +18,7 @@ import { Countdown, RelativeTime } from '../../components/Time';
 import { useNow } from '../../lib/clock';
 import { cn } from '../../lib/cn';
 import { formatDateTime, formatNumber, isParked, jobLabel, parseTime, shortId } from '../../lib/format';
+import { runHref } from '../../lib/links';
 import { jobReplayable } from '../../lib/status';
 
 function Attempts({ used, max }: { used: number; max: number }) {
@@ -95,7 +96,7 @@ function JobDetail({ job }: { job: QueueJobDetail }) {
 
 			{job.run_id ? (
 				<Link
-					to={`/workflows/${encodeURIComponent(job.run_id)}`}
+					to={runHref(job.run_id)}
 					className="press flex min-h-11 items-center gap-3 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-[0.8125rem] transition-[background-color,transform] hover:bg-surface-3"
 				>
 					<span className="min-w-0 flex-1">

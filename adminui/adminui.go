@@ -189,6 +189,7 @@ func New(queue *qpkg.Client, opts Options) (*UI, error) {
 		assets = sub
 	}
 	return &UI{
+		server:          &http.Server{ReadHeaderTimeout: 5 * time.Second},
 		queue:           queue,
 		workflow:        opts.Workflow,
 		token:           token,
@@ -236,11 +237,14 @@ func (u *UI) Handler() http.Handler {
 	return withNoSniff(mux)
 }
 
+// ListenAndServe serves the UI until Shutdown and then returns nil. Like
+// http.Server, a UI that was shut down does not start again.
 func (u *UI) ListenAndServe(addr string) error {
 	if addr == "" {
 		addr = defaultAdminServerAddr
 	}
-	u.server = &http.Server{Addr: addr, Handler: u.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	u.server.Addr = addr
+	u.server.Handler = u.Handler()
 	if err := u.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -248,9 +252,6 @@ func (u *UI) ListenAndServe(addr string) error {
 }
 
 func (u *UI) Shutdown(ctx context.Context) error {
-	if u.server == nil {
-		return nil
-	}
 	return u.server.Shutdown(ctx)
 }
 
@@ -486,7 +487,7 @@ func (u *UI) buildWorkflowRuns(ctx context.Context, params workflow.ListRunsPara
 }
 
 func toQueueJob(job qpkg.Job) queueJob {
-	return newQueueJob(job, qpkg.PayloadPreview(job.Payload))
+	return newQueueJob(job, previewPayload(job.Payload, len(job.Payload)))
 }
 
 func newQueueJob(job qpkg.Job, payloadPreview string) queueJob {

@@ -8,7 +8,7 @@ import type { RunDetail, RunSignal } from '../api/types';
 import { Button } from '../components/Button';
 import { CopyButton, IdText } from '../components/Copy';
 import { ConfirmDialog } from '../components/Dialogs';
-import { jobHref } from '../lib/links';
+import { jobHref, runHref } from '../lib/links';
 import { JsonView } from '../components/JsonView';
 import { Fact, LiveIndicator, Section } from '../components/Layout';
 import { EmptyState, ErrorState, Skeleton } from '../components/States';
@@ -43,7 +43,7 @@ function Breadcrumbs({ detail }: { detail: RunDetail }) {
 					<li key={ancestor?.id ?? `gap-${index}`} className="flex items-center gap-1">
 						<ChevronRight aria-hidden className="size-3.5 text-subtle" />
 						{ancestor ? (
-							<Link to={`/workflows/${encodeURIComponent(ancestor.id)}`} className="inline-flex items-center gap-1.5 hover:text-fg">
+							<Link to={runHref(ancestor.id)} className="inline-flex items-center gap-1.5 hover:text-fg">
 								<StatusDot status={ancestor.status} />
 								<span className="max-w-[10rem] truncate">{ancestor.key ?? ancestor.workflow}</span>
 							</Link>

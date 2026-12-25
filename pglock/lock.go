@@ -69,15 +69,14 @@ func (c *Client) TryWithLock(
 	if err != nil {
 		return false, fmt.Errorf("pglock: begin tx: %w", err)
 	}
+	defer func() { _ = tx.Rollback() }()
 
 	locked, err := tryAdvisoryXactLock(ctx, tx, KeyHash(key))
 	if err != nil {
-		_ = tx.Rollback()
 		return false, fmt.Errorf("pglock: acquire xact lock: %w", err)
 	}
 
 	if !locked {
-		_ = tx.Rollback()
 		c.log.Debug(ctx, "transaction lock busy", map[string]any{"key": key})
 		return false, nil
 	}
@@ -85,7 +84,6 @@ func (c *Client) TryWithLock(
 
 	if fn != nil {
 		if err := fn(ctx, tx); err != nil {
-			_ = tx.Rollback()
 			return true, err
 		}
 	}
@@ -125,18 +123,17 @@ func (c *Client) TryWithSessionLock(
 	}
 	c.log.Debug(ctx, "session lock acquired", map[string]any{"key": key})
 
-	var fnErr error
+	defer func() {
+		unlockErr := unlockSessionLock(conn, lockID)
+		if unlockErr == nil {
+			c.log.Debug(ctx, "session lock released", map[string]any{"key": key})
+		}
+		err = errors.Join(err, unlockErr)
+	}()
+
 	if fn != nil {
-		fnErr = fn(ctx)
+		return true, fn(ctx)
 	}
-
-	unlockErr := unlockSessionLock(conn, lockID)
-	if fnErr != nil || unlockErr != nil {
-		return true, errors.Join(fnErr, unlockErr)
-	}
-
-	c.log.Debug(ctx, "session lock released", map[string]any{"key": key})
-
 	return true, nil
 }
 

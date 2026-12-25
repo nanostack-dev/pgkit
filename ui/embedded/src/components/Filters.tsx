@@ -27,7 +27,7 @@ export function SearchInput({
 
 	if (value !== synced) {
 		setSynced(value);
-		setDraft(value);
+		if (value !== draft.trim()) setDraft(value);
 	}
 
 	useEffect(() => () => window.clearTimeout(timer.current), []);

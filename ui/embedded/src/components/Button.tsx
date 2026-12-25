@@ -2,13 +2,12 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '../lib/cn';
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline';
+type Variant = 'primary' | 'secondary' | 'danger' | 'danger-outline';
 type Size = 'sm' | 'md';
 
 const variants: Record<Variant, string> = {
 	primary: 'bg-fg text-page hover:bg-fg/90 border border-transparent',
 	secondary: 'bg-surface text-fg border border-line-strong hover:bg-surface-2',
-	ghost: 'bg-transparent text-muted border border-transparent hover:bg-surface-2 hover:text-fg',
 	danger: 'bg-bad text-white border border-transparent hover:bg-bad/90 dark:text-page',
 	'danger-outline': 'bg-surface text-bad border border-line-strong hover:bg-bad-soft',
 };

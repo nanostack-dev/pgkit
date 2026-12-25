@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, ListSkeleton } from '../components/States';
 import { RelativeTime } from '../components/Time';
 import { cn } from '../lib/cn';
 import { formatCompact, formatNumber } from '../lib/format';
+import { changeParams, type ParamChanges } from '../lib/searchParams';
 import { statusLabel, toneDot } from '../lib/status';
 
 function readStatus(value: string | null): RunStatus | undefined {
@@ -93,20 +94,8 @@ export function WorkflowsPage() {
 		workflowsEnabled,
 	);
 
-	function update(changes: Record<string, string | undefined>, resetOffset = true) {
-		setParams(
-			(current) => {
-				const next = new URLSearchParams(current);
-				for (const [key, value] of Object.entries(changes)) {
-					if (value === undefined || value === '') next.delete(key);
-					else next.set(key, value);
-				}
-				if (resetOffset) next.delete('offset');
-				return next;
-			},
-			{ replace: true },
-		);
-	}
+	const update = (changes: ParamChanges, resetOffset = true) =>
+		setParams((current) => changeParams(current, changes, resetOffset), { replace: true });
 
 	const statItems = stats.data?.items ?? [];
 	const countSource = workflow ? statItems.filter((item) => item.workflow === workflow) : statItems;

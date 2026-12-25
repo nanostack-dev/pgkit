@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useOverview } from '../api/queries';
 import type { JobBucket, Overview, OverviewRange, QueueJob, RunBucket, RunSummary } from '../api/types';
-import { jobHref } from '../lib/links';
+import { jobHref, runHref } from '../lib/links';
 import { LiveIndicator, PageHeader, Section, SectionLink } from '../components/Layout';
 import { MiddleTruncate } from '../components/MiddleTruncate';
 import { RunIdentity, RunProgress } from '../components/RunRow';
@@ -101,7 +101,7 @@ function Attention({ data }: { data: Overview }) {
 	const now = useNow();
 	const items: { to: string; text: string }[] = [];
 	const failedRuns = data.workflow?.counts.failed ?? 0;
-	if (failedRuns > 0) items.push({ to: '/workflows?status=failed', text: plural(failedRuns, 'failed run', 'failed runs') });
+	if (failedRuns > 0) items.push({ to: '/workflows?status=failed&children=1', text: plural(failedRuns, 'failed run', 'failed runs') });
 	if (data.queue.summary.failed_jobs > 0)
 		items.push({ to: '/queues?status=failed', text: plural(data.queue.summary.failed_jobs, 'failed job', 'failed jobs') });
 	const oldestDue = parseTime(data.queue.oldest_due_at);
@@ -142,7 +142,7 @@ function WaitingList({ runs, total }: { runs: RunSummary[]; total: number }) {
 			{runs.map((run) => (
 				<li key={run.id}>
 					<Link
-						to={`/workflows/${encodeURIComponent(run.id)}`}
+						to={runHref(run.id)}
 						data-row
 						className="flex flex-col gap-1 px-4 py-3 text-[0.8125rem] transition-colors outline-offset-[-2px] hover:bg-surface-2 sm:flex-row sm:items-center sm:gap-4"
 					>
@@ -175,7 +175,7 @@ function FailureList({ runs, jobs }: { runs: RunSummary[]; jobs: QueueJob[] }) {
 			{runs.map((run) => (
 				<li key={run.id}>
 					<Link
-						to={`/workflows/${encodeURIComponent(run.id)}`}
+						to={runHref(run.id)}
 						data-row
 						className="flex flex-col gap-1 px-4 py-3 text-[0.8125rem] transition-colors outline-offset-[-2px] hover:bg-surface-2"
 					>
@@ -235,7 +235,7 @@ function ActivityFeed({ data }: { data: Overview }) {
 				item.type === 'run' ? (
 					<li key={`run-${item.run.id}`}>
 						<Link
-							to={`/workflows/${encodeURIComponent(item.run.id)}`}
+							to={runHref(item.run.id)}
 							data-row
 							className="flex items-center gap-3 px-4 py-2.5 text-[0.8125rem] transition-colors outline-offset-[-2px] hover:bg-surface-2"
 						>

@@ -3,7 +3,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 import { ApiError } from './api/client';
-import { TooltipProvider } from './components/Tooltip';
 import { DevDataToggle } from './dev/DevDataToggle';
 import { AppShell } from './layout/AppShell';
 import { ThemedToaster } from './layout/ThemedToaster';
@@ -43,11 +42,9 @@ const router = createBrowserRouter([
 createRoot(document.getElementById('root')!).render(
 	<StrictMode>
 		<QueryClientProvider client={queryClient}>
-			<TooltipProvider>
-				<RouterProvider router={router} />
-				<ThemedToaster />
-				{import.meta.env.DEV ? <DevDataToggle /> : null}
-			</TooltipProvider>
+			<RouterProvider router={router} />
+			<ThemedToaster />
+			{import.meta.env.DEV ? <DevDataToggle /> : null}
 		</QueryClientProvider>
 	</StrictMode>,
 );

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
+import { runHref } from '../lib/links';
 import { setThemePreference } from '../lib/theme';
 
 const itemClass =
@@ -109,7 +110,7 @@ export function CommandMenu({
 												icon={ArrowUpRight}
 												value={`open run ${trimmed}`}
 												forceMount
-												onSelect={() => go(`/workflows/${encodeURIComponent(trimmed)}`)}
+												onSelect={() => go(runHref(trimmed))}
 											>
 												Open run <code className="font-mono">{trimmed}</code>
 											</Item>
@@ -145,10 +146,10 @@ export function CommandMenu({
 									<Item icon={Lock} value="advisory locks" hint="G L" onSelect={() => go('/locks')}>
 										Locks
 									</Item>
-									<Item icon={Workflow} value="failed runs" onSelect={() => go('/workflows?status=failed')}>
+									<Item icon={Workflow} value="failed runs" onSelect={() => go('/workflows?status=failed&children=1')}>
 										Failed runs
 									</Item>
-									<Item icon={Workflow} value="waiting runs" onSelect={() => go('/workflows?status=waiting')}>
+									<Item icon={Workflow} value="waiting runs" onSelect={() => go('/workflows?status=waiting&children=1')}>
 										Waiting runs
 									</Item>
 									<Item icon={Layers} value="failed jobs" onSelect={() => go('/queues?status=failed')}>

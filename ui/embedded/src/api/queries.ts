@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { runFinished } from '../lib/status';
 import { del, get, post, withQuery } from './client';
 import type {
 	AdminConfig,
@@ -106,10 +107,6 @@ export function useRuns(filters: RunFilters, enabled = true) {
 	});
 }
 
-function runFinished(status: string | undefined) {
-	return status === 'succeeded' || status === 'failed' || status === 'cancelled';
-}
-
 export function useRun(id: string) {
 	return useQuery({
 		queryKey: keys.run(id),
@@ -120,7 +117,6 @@ export function useRun(id: string) {
 			const childrenActive = detail.children.some((child) => !runFinished(child.status));
 			return !runFinished(detail.run.status) || childrenActive ? liveInterval.activeRun : false;
 		},
-		retry: (count, error) => !(error instanceof Error && 'status' in error && error.status === 404) && count < 2,
 	});
 }
 
