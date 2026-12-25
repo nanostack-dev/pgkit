@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -312,5 +311,3 @@ func TestStartRefusesAnInputThatCannotBeEncoded(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
-
-var _ = sql.ErrNoRows

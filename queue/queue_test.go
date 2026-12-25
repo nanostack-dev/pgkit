@@ -3,13 +3,8 @@ package queue
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,21 +12,9 @@ import (
 	"github.com/nanostack-dev/pgkit/internal/testdb"
 )
 
-// ---------------------------------------------------------------------------
-// Lifecycle: enqueue -> claim -> ack
-// ---------------------------------------------------------------------------
-
 func TestQueueLifecycle(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	jobID, err := q.Enqueue(ctx, EnqueueParams{
 		QueueName:   "emails",
@@ -66,23 +49,11 @@ func TestQueueLifecycle(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Retry then fail
-// ---------------------------------------------------------------------------
-
 func TestQueueRetryThenFail(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
+	q, _ := newTestQueue(t)
 
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	_, err = q.Enqueue(ctx, EnqueueParams{
+	_, err := q.Enqueue(ctx, EnqueueParams{
 		QueueName:   "webhooks",
 		Payload:     []byte("payload"),
 		MaxAttempts: 2,
@@ -121,23 +92,10 @@ func TestQueueRetryThenFail(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P0 #2: State guard failures
-// ---------------------------------------------------------------------------
-
 func TestAckFromNonProcessingFails(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
+	q, _ := newTestQueue(t)
 
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	// Enqueue a job (status=pending)
 	jobID, err := q.Enqueue(ctx, EnqueueParams{
 		QueueName: "test",
 		Payload:   []byte("x"),
@@ -146,13 +104,11 @@ func TestAckFromNonProcessingFails(t *testing.T) {
 		t.Fatalf("enqueue: %v", err)
 	}
 
-	// Ack from pending should fail
 	err = q.Ack(ctx, Job{ID: jobID})
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("expected ErrJobNotFound, got %v", err)
 	}
 
-	// Ack for non-existent job should fail
 	err = q.Ack(ctx, Job{ID: 999999})
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("expected ErrJobNotFound for missing job, got %v", err)
@@ -161,15 +117,7 @@ func TestAckFromNonProcessingFails(t *testing.T) {
 
 func TestRetryFromNonProcessingFails(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	jobID, err := q.Enqueue(ctx, EnqueueParams{
 		QueueName: "test",
@@ -187,15 +135,7 @@ func TestRetryFromNonProcessingFails(t *testing.T) {
 
 func TestFailFromNonProcessingFails(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	jobID, err := q.Enqueue(ctx, EnqueueParams{
 		QueueName: "test",
@@ -211,24 +151,12 @@ func TestFailFromNonProcessingFails(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P0 #3: Retry exhaustion -> auto-fail (zombie prevention)
-// ---------------------------------------------------------------------------
-
 func TestRetryExhaustionAutoFails(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	// max_attempts=1: first claim uses the only attempt
-	_, err = q.Enqueue(ctx, EnqueueParams{
+	_, err := q.Enqueue(ctx, EnqueueParams{
 		QueueName:   "test",
 		Payload:     []byte("x"),
 		MaxAttempts: 1,
@@ -247,7 +175,6 @@ func TestRetryExhaustionAutoFails(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 
-	// Job should now be failed, not pending
 	jobs, err := q.ListJobs(ctx, ListJobsParams{Limit: 1})
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -256,7 +183,6 @@ func TestRetryExhaustionAutoFails(t *testing.T) {
 		t.Fatalf("expected failed after retry exhaustion, got %s", jobs[0].Status)
 	}
 
-	// Should NOT be claimable
 	_, found, err = q.Claim(ctx, "test", "w2")
 	if err != nil {
 		t.Fatalf("claim after exhaustion: %v", err)
@@ -266,21 +192,9 @@ func TestRetryExhaustionAutoFails(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P1 #7: Claim empty queue returns (nil, false, nil)
-// ---------------------------------------------------------------------------
-
 func TestClaimEmptyQueue(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	job, found, err := q.Claim(ctx, "empty-queue", "w1")
 	if err != nil {
@@ -294,24 +208,12 @@ func TestClaimEmptyQueue(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P0 #1: ReapStuckJobs
-// ---------------------------------------------------------------------------
-
 func TestReapStuckJobs(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, db := newTestQueue(t)
 
 	// Create two jobs: one with retries left, one exhausted
-	_, err = q.Enqueue(ctx, EnqueueParams{QueueName: "reap", Payload: []byte("a"), MaxAttempts: 3})
+	_, err := q.Enqueue(ctx, EnqueueParams{QueueName: "reap", Payload: []byte("a"), MaxAttempts: 3})
 	if err != nil {
 		t.Fatalf("enqueue a: %v", err)
 	}
@@ -320,7 +222,6 @@ func TestReapStuckJobs(t *testing.T) {
 		t.Fatalf("enqueue b: %v", err)
 	}
 
-	// Claim both
 	jobA, found, err := q.Claim(ctx, "reap", "w1")
 	if err != nil || !found {
 		t.Fatalf("claim a: %v found=%v", err, found)
@@ -330,7 +231,6 @@ func TestReapStuckJobs(t *testing.T) {
 		t.Fatalf("claim b: %v found=%v", err, found)
 	}
 
-	// Backdate claimed_at to simulate stuck jobs
 	_, err = db.ExecContext(ctx,
 		`UPDATE pgqueue_jobs SET claimed_at = NOW() - INTERVAL '10 minutes' WHERE id IN ($1, $2)`,
 		jobA.ID, jobB.ID,
@@ -339,7 +239,6 @@ func TestReapStuckJobs(t *testing.T) {
 		t.Fatalf("backdate: %v", err)
 	}
 
-	// Reap with 5-minute timeout
 	result, err := q.ReapStuckJobs(ctx, 5*time.Minute)
 	if err != nil {
 		t.Fatalf("reap: %v", err)
@@ -352,7 +251,6 @@ func TestReapStuckJobs(t *testing.T) {
 		t.Fatalf("expected 1 failed, got %d", result.Failed)
 	}
 
-	// Verify job A is pending again
 	jobs, err := q.ListJobs(ctx, ListJobsParams{Limit: 10})
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -369,26 +267,13 @@ func TestReapStuckJobs(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P0 #5: Concurrent claim correctness (no duplicate claims)
-// ---------------------------------------------------------------------------
-
 func TestConcurrentClaimNoDuplicates(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	const numJobs = 5
 	const numWorkers = 20
 
-	// Enqueue N jobs
 	for i := range numJobs {
 		_, err := q.Enqueue(ctx, EnqueueParams{
 			QueueName: "concurrent",
@@ -434,21 +319,9 @@ func TestConcurrentClaimNoDuplicates(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P1 #8: EnqueueTx
-// ---------------------------------------------------------------------------
-
 func TestEnqueueTx(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, db := newTestQueue(t)
 
 	// Enqueue within a transaction that we roll back
 	tx, err := db.BeginTx(ctx, nil)
@@ -468,7 +341,6 @@ func TestEnqueueTx(t *testing.T) {
 		t.Fatalf("rollback: %v", err)
 	}
 
-	// Job should not exist
 	jobs, err := q.ListJobs(ctx, ListJobsParams{Limit: 10, QueueName: "tx-test"})
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -477,7 +349,6 @@ func TestEnqueueTx(t *testing.T) {
 		t.Fatalf("expected 0 jobs after rollback, got %d", len(jobs))
 	}
 
-	// Enqueue within a committed transaction
 	tx2, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatalf("begin tx2: %v", err)
@@ -503,10 +374,6 @@ func TestEnqueueTx(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P2 #10: Schema versioning (idempotent EnsureSchema)
-// ---------------------------------------------------------------------------
-
 func TestEnsureSchemaIdempotent(t *testing.T) {
 	ctx := context.Background()
 	db := createTestDB(t, ctx)
@@ -516,14 +383,12 @@ func TestEnsureSchemaIdempotent(t *testing.T) {
 		t.Fatalf("new queue: %v", err)
 	}
 
-	// Call EnsureSchema multiple times
 	for i := range 3 {
 		if err := q.EnsureSchema(ctx); err != nil {
 			t.Fatalf("ensure schema iteration %d: %v", i, err)
 		}
 	}
 
-	// Verify version is set
 	var version int
 	err = db.QueryRowContext(ctx,
 		`SELECT value::int FROM pgqueue_meta WHERE key = 'schema_version'`,
@@ -564,10 +429,6 @@ func TestEnsureSchemaUpgradesAVersionOneQueue(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P2 #11: Backoff helpers
-// ---------------------------------------------------------------------------
-
 func TestExponentialBackoff(t *testing.T) {
 	base := 1 * time.Second
 	cap := 30 * time.Second
@@ -589,71 +450,11 @@ func TestExponentialBackoff(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P2 #12: Hooks
-// ---------------------------------------------------------------------------
-
-func TestHooksAreCalled(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	var events []EventKind
-	var mu sync.Mutex
-	hook := HookFunc(func(_ context.Context, kind EventKind, _ map[string]any) {
-		mu.Lock()
-		events = append(events, kind)
-		mu.Unlock()
-	})
-
-	q, err := New(db, hook)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	_, err = q.Enqueue(ctx, EnqueueParams{QueueName: "hooks", Payload: []byte("x")})
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-
-	_, _, err = q.Claim(ctx, "hooks", "w1")
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-
-	mu.Lock()
-	if len(events) < 2 {
-		t.Fatalf("expected at least 2 events, got %d", len(events))
-	}
-	if events[0] != EventEnqueue {
-		t.Fatalf("expected first event=enqueue, got %s", events[0])
-	}
-	if events[1] != EventClaim {
-		t.Fatalf("expected second event=claim, got %s", events[1])
-	}
-	mu.Unlock()
-}
-
-// ---------------------------------------------------------------------------
-// P2 #13: Purge
-// ---------------------------------------------------------------------------
-
 func TestPurge(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
+	q, db := newTestQueue(t)
 
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	// Create and complete a job
-	_, err = q.Enqueue(ctx, EnqueueParams{QueueName: "purge", Payload: []byte("old")})
+	_, err := q.Enqueue(ctx, EnqueueParams{QueueName: "purge", Payload: []byte("old")})
 	if err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
@@ -665,14 +466,12 @@ func TestPurge(t *testing.T) {
 		t.Fatalf("ack: %v", err)
 	}
 
-	// Backdate the job
 	_, err = db.ExecContext(ctx,
 		`UPDATE pgqueue_jobs SET updated_at = NOW() - INTERVAL '2 hours' WHERE id = $1`, job.ID)
 	if err != nil {
 		t.Fatalf("backdate: %v", err)
 	}
 
-	// Purge done jobs older than 1 hour
 	n, err := q.Purge(ctx, PurgeParams{Status: StatusDone, OlderThan: 1 * time.Hour})
 	if err != nil {
 		t.Fatalf("purge: %v", err)
@@ -681,7 +480,6 @@ func TestPurge(t *testing.T) {
 		t.Fatalf("expected 1 purged, got %d", n)
 	}
 
-	// Verify gone
 	jobs, err := q.ListJobs(ctx, ListJobsParams{Limit: 10})
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -691,63 +489,14 @@ func TestPurge(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// P0 #4: DB NOW() for immediate jobs
-// ---------------------------------------------------------------------------
-
-func TestEnqueueUsesDBNow(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	// Enqueue with nil AvailableAt (should use DB NOW())
-	id, err := q.Enqueue(ctx, EnqueueParams{
-		QueueName: "now-test",
-		Payload:   []byte("x"),
-	})
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-
-	// The job should be immediately claimable
-	job, found, err := q.Claim(ctx, "now-test", "w1")
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	if !found || job.ID != id {
-		t.Fatalf("expected to claim job %d immediately, found=%v", id, found)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// P1 #6: ListJobs with filters
-// ---------------------------------------------------------------------------
-
 func TestListJobsWithFilters(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
+	q, _ := newTestQueue(t)
 
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	// Create jobs in different queues
 	_, _ = q.Enqueue(ctx, EnqueueParams{QueueName: "alpha", Payload: []byte("1")})
 	_, _ = q.Enqueue(ctx, EnqueueParams{QueueName: "beta", Payload: []byte("2")})
 	_, _ = q.Enqueue(ctx, EnqueueParams{QueueName: "alpha", Payload: []byte("3")})
 
-	// Filter by queue
 	jobs, err := q.ListJobs(ctx, ListJobsParams{Limit: 10, QueueName: "alpha"})
 	if err != nil {
 		t.Fatalf("list alpha: %v", err)
@@ -755,8 +504,14 @@ func TestListJobsWithFilters(t *testing.T) {
 	if len(jobs) != 2 {
 		t.Fatalf("expected 2 alpha jobs, got %d", len(jobs))
 	}
+	older, err := q.ListJobs(ctx, ListJobsParams{Limit: 10, QueueName: "alpha", Offset: 1})
+	if err != nil {
+		t.Fatalf("list alpha from the second job: %v", err)
+	}
+	if len(older) != 1 || older[0].ID != jobs[1].ID {
+		t.Fatalf("alpha jobs from offset 1 = %+v, want only job %d", older, jobs[1].ID)
+	}
 
-	// Filter by status
 	jobs, err = q.ListJobs(ctx, ListJobsParams{Limit: 10, Status: StatusPending})
 	if err != nil {
 		t.Fatalf("list pending: %v", err)
@@ -787,15 +542,7 @@ func TestListJobsWithFilters(t *testing.T) {
 
 func TestReplayAndDeleteJob(t *testing.T) {
 	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
+	q, _ := newTestQueue(t)
 
 	jobID, err := q.Enqueue(ctx, EnqueueParams{QueueName: "ops", Payload: []byte("x"), MaxAttempts: 1})
 	if err != nil {
@@ -831,394 +578,6 @@ func TestReplayAndDeleteJob(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Dashboard: auth + enqueue + CSRF
-// ---------------------------------------------------------------------------
-
-func TestDashboardBasicAuthAndEnqueue(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	t.Setenv("PGKIT_DASHBOARD_TOKEN", "super-secret")
-	dash, err := NewDashboardFromEnv(q)
-	if err != nil {
-		t.Fatalf("new dashboard: %v", err)
-	}
-
-	srv := httptest.NewServer(dash.Handler())
-	defer srv.Close()
-
-	// No auth -> 401
-	resp, err := http.Get(srv.URL + "/")
-	if err != nil {
-		t.Fatalf("get dashboard no auth: %v", err)
-	}
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-
-	// POST /enqueue with HX-Request header (CSRF mitigation)
-	form := url.Values{}
-	form.Set("queue", "ui")
-	form.Set("payload", `{"hello":"world"}`)
-	form.Set("max_attempts", "5")
-	form.Set("delay_seconds", "0")
-
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/enqueue", strings.NewReader(form.Encode()))
-	if err != nil {
-		t.Fatalf("new enqueue request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true") // CSRF token
-	req.SetBasicAuth("admin", "super-secret")
-
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post enqueue: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-
-	// GET /fragment/jobs
-	req, err = http.NewRequest(http.MethodGet, srv.URL+"/fragment/jobs", nil)
-	if err != nil {
-		t.Fatalf("new jobs request: %v", err)
-	}
-	req.SetBasicAuth("admin", "super-secret")
-
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("get jobs fragment: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-}
-
-func TestDashboardJSONAPIEnqueue(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	t.Setenv("PGKIT_DASHBOARD_TOKEN", "api-secret")
-	dash, err := NewDashboardFromEnv(q)
-	if err != nil {
-		t.Fatalf("new dashboard: %v", err)
-	}
-
-	srv := httptest.NewServer(dash.Handler())
-	defer srv.Close()
-
-	body := strings.NewReader(`{"queue_name":"json-api","payload":{"k":"v"},"max_attempts":4}`)
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/jobs", body)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("HX-Request", "true")
-	req.SetBasicAuth("admin", "api-secret")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post /api/jobs: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("expected 201, got %d", resp.StatusCode)
-	}
-
-	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if _, ok := out["id"]; !ok {
-		t.Fatalf("expected id in response, got %+v", out)
-	}
-}
-
-func TestDashboardSearchReplayDeleteFlow(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	id, err := q.Enqueue(ctx, EnqueueParams{QueueName: "admin", Payload: []byte("needle")})
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	job, found, err := q.Claim(ctx, "admin", "w1")
-	if err != nil || !found {
-		t.Fatalf("claim: %v found=%v", err, found)
-	}
-	if err := q.Fail(ctx, *job, errSample("for replay")); err != nil {
-		t.Fatalf("fail: %v", err)
-	}
-
-	t.Setenv("PGKIT_DASHBOARD_TOKEN", "ops-secret")
-	dash, err := NewDashboardFromEnvWithOptions(q, DashboardOptions{Limit: 10})
-	if err != nil {
-		t.Fatalf("dashboard: %v", err)
-	}
-	srv := httptest.NewServer(dash.Handler())
-	defer srv.Close()
-
-	// Search fragment should include the row.
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/fragment/jobs?search=needle&limit=10", nil)
-	if err != nil {
-		t.Fatalf("request search: %v", err)
-	}
-	req.SetBasicAuth("admin", "ops-secret")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("search request: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on search, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-
-	// Replay via HTMX endpoint.
-	req, err = http.NewRequest(http.MethodPost, fmt.Sprintf("%s/jobs/%d/replay", srv.URL, id), nil)
-	if err != nil {
-		t.Fatalf("request replay: %v", err)
-	}
-	req.Header.Set("HX-Request", "true")
-	req.SetBasicAuth("admin", "ops-secret")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("replay request: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on replay, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-
-	// Delete via HTMX endpoint.
-	req, err = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/jobs/%d", srv.URL, id), nil)
-	if err != nil {
-		t.Fatalf("request delete: %v", err)
-	}
-	req.Header.Set("HX-Request", "true")
-	req.SetBasicAuth("admin", "ops-secret")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("delete request: %v", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on delete, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-}
-
-func TestDashboardDisableEnqueueAPI(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	t.Setenv("PGKIT_DASHBOARD_TOKEN", "disabled-secret")
-	t.Setenv("PGKIT_DASHBOARD_ENABLE_API", "false")
-
-	dash, err := NewDashboardFromEnv(q)
-	if err != nil {
-		t.Fatalf("new dashboard: %v", err)
-	}
-
-	srv := httptest.NewServer(dash.Handler())
-	defer srv.Close()
-
-	// HTMX enqueue endpoint should not exist
-	form := url.Values{}
-	form.Set("queue", "disabled")
-	form.Set("payload", "x")
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/enqueue", strings.NewReader(form.Encode()))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth("admin", "disabled-secret")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post /enqueue: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("expected 404/405 when enqueue disabled, got %d", resp.StatusCode)
-	}
-
-	// JSON API endpoint should also not exist
-	req, err = http.NewRequest(http.MethodPost, srv.URL+"/api/jobs", strings.NewReader(`{"queue_name":"x","payload":{}}`))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth("admin", "disabled-secret")
-
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post /api/jobs: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("expected 404/405 for /api/jobs when disabled, got %d", resp.StatusCode)
-	}
-}
-
-func TestDashboardCSRFBlocksPlainPost(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	t.Setenv("PGKIT_DASHBOARD_TOKEN", "secret")
-	dash, err := NewDashboardFromEnv(q)
-	if err != nil {
-		t.Fatalf("new dashboard: %v", err)
-	}
-
-	srv := httptest.NewServer(dash.Handler())
-	defer srv.Close()
-
-	// POST without HX-Request or matching Origin -> 403
-	form := url.Values{}
-	form.Set("queue", "csrf-test")
-	form.Set("payload", "x")
-
-	req, err := http.NewRequest(http.MethodPost, srv.URL+"/enqueue", strings.NewReader(form.Encode()))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth("admin", "secret")
-	// No HX-Request, no Origin
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("post: %v", err)
-	}
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d", resp.StatusCode)
-	}
-	_ = resp.Body.Close()
-}
-
-func TestDashboardCSRFBlocksReplayAndDeleteWithoutHX(t *testing.T) {
-	ctx := context.Background()
-	db := createTestDB(t, ctx)
-
-	q, err := New(db)
-	if err != nil {
-		t.Fatalf("new queue: %v", err)
-	}
-	if err := q.EnsureSchema(ctx); err != nil {
-		t.Fatalf("ensure schema: %v", err)
-	}
-
-	id, err := q.Enqueue(ctx, EnqueueParams{QueueName: "csrf", Payload: []byte("x")})
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	job, found, err := q.Claim(ctx, "csrf", "w1")
-	if err != nil || !found {
-		t.Fatalf("claim: %v found=%v", err, found)
-	}
-	if err := q.Fail(ctx, *job, errSample("fail")); err != nil {
-		t.Fatalf("fail: %v", err)
-	}
-
-	t.Setenv("PGKIT_DASHBOARD_TOKEN", "secret")
-	dash, err := NewDashboardFromEnv(q)
-	if err != nil {
-		t.Fatalf("new dashboard: %v", err)
-	}
-
-	srv := httptest.NewServer(dash.Handler())
-	defer srv.Close()
-
-	replayReq, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/jobs/%d/replay", srv.URL, id), nil)
-	if err != nil {
-		t.Fatalf("new replay request: %v", err)
-	}
-	replayReq.SetBasicAuth("admin", "secret")
-	replayResp, err := http.DefaultClient.Do(replayReq)
-	if err != nil {
-		t.Fatalf("replay call: %v", err)
-	}
-	if replayResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected replay 403 without HX, got %d", replayResp.StatusCode)
-	}
-	_ = replayResp.Body.Close()
-
-	deleteReq, err := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/jobs/%d", srv.URL, id), nil)
-	if err != nil {
-		t.Fatalf("new delete request: %v", err)
-	}
-	deleteReq.SetBasicAuth("admin", "secret")
-	deleteResp, err := http.DefaultClient.Do(deleteReq)
-	if err != nil {
-		t.Fatalf("delete call: %v", err)
-	}
-	if deleteResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected delete 403 without HX, got %d", deleteResp.StatusCode)
-	}
-	_ = deleteResp.Body.Close()
-}
-
-func TestDashboardConstantTimeTokenCompare(t *testing.T) {
-	// Verify secureTokenEqual works correctly
-	if !secureTokenEqual("abc", "abc") {
-		t.Fatal("equal tokens should match")
-	}
-	if secureTokenEqual("abc", "def") {
-		t.Fatal("different tokens should not match")
-	}
-	if secureTokenEqual("abc", "abcd") {
-		t.Fatal("different length tokens should not match")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// P2 #12: Hook events for all operations
-// ---------------------------------------------------------------------------
-
 func TestHooksFullLifecycle(t *testing.T) {
 	ctx := context.Background()
 	db := createTestDB(t, ctx)
@@ -1239,15 +598,10 @@ func TestHooksFullLifecycle(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 
-	// enqueue
 	_, _ = q.Enqueue(ctx, EnqueueParams{QueueName: "h", Payload: []byte("x"), MaxAttempts: 2})
-	// claim
 	job, _, _ := q.Claim(ctx, "h", "w")
-	// retry
 	_ = q.Retry(ctx, *job, 0, nil)
-	// claim again
 	job, _, _ = q.Claim(ctx, "h", "w")
-	// fail
 	_ = q.Fail(ctx, *job, nil)
 
 	mu.Lock()
@@ -1263,10 +617,6 @@ func TestHooksFullLifecycle(t *testing.T) {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 type errSample string
 

@@ -120,7 +120,7 @@ func TestNoRetryAttemptsAStepOnce(t *testing.T) {
 	h.startWorker(flow)
 	run := mustStart(h, flow, struct{}{})
 
-	awaitFailure(h, run)
+	_ = mustFail(h, run)
 
 	if calls.get("once") != 1 {
 		t.Fatalf("calls = %d", calls.get("once"))
@@ -140,7 +140,7 @@ func TestStepsAreAttemptedThreeTimesByDefault(t *testing.T) {
 	h.startWorker(flow)
 	run := mustStart(h, flow, struct{}{})
 
-	awaitFailure(h, run)
+	_ = mustFail(h, run)
 
 	if calls.get("default") != defaultMaxAttempts {
 		t.Fatalf("calls = %d, want %d", calls.get("default"), defaultMaxAttempts)

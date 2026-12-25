@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func newRetentionQueue(t *testing.T) (*Client, *sql.DB) {
+func newTestQueue(t *testing.T) (*Client, *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
 	db := createTestDB(t, ctx)
@@ -76,7 +76,7 @@ func remainingJobIDs(t *testing.T, db *sql.DB) map[int64]bool {
 }
 
 func TestPurgeFinishedDeletesOnlyExpiredFinishedJobsOfEveryQueue(t *testing.T) {
-	q, db := newRetentionQueue(t)
+	q, db := newTestQueue(t)
 	ctx := context.Background()
 
 	var expired []int64
@@ -119,7 +119,7 @@ func TestPurgeFinishedDeletesOnlyExpiredFinishedJobsOfEveryQueue(t *testing.T) {
 }
 
 func TestPurgeFinishedKeepsStatusWithZeroAgeForever(t *testing.T) {
-	q, db := newRetentionQueue(t)
+	q, db := newTestQueue(t)
 
 	done := enqueueInStatus(t, q, "emails", StatusDone, 365*24*time.Hour)
 	failed := enqueueInStatus(t, q, "emails", StatusFailed, 365*24*time.Hour)
@@ -138,7 +138,7 @@ func TestPurgeFinishedKeepsStatusWithZeroAgeForever(t *testing.T) {
 }
 
 func TestRetentionPolicyRejectsInvalidSettings(t *testing.T) {
-	q, _ := newRetentionQueue(t)
+	q, _ := newTestQueue(t)
 
 	for name, policy := range map[string]RetentionPolicy{
 		"nothing to purge":    {},
@@ -162,7 +162,7 @@ func TestRetentionPolicyRejectsInvalidSettings(t *testing.T) {
 }
 
 func TestRunRetentionPurgesAtStartAndStopsOnCancel(t *testing.T) {
-	q, db := newRetentionQueue(t)
+	q, db := newTestQueue(t)
 	expired := enqueueInStatus(t, q, "emails", StatusDone, 48*time.Hour)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -189,7 +189,7 @@ func TestRunRetentionPurgesAtStartAndStopsOnCancel(t *testing.T) {
 }
 
 func TestPurgeFinishedUsesFinishedIndexUnderGenericPlans(t *testing.T) {
-	_, db := newRetentionQueue(t)
+	_, db := newTestQueue(t)
 	ctx := context.Background()
 
 	conn, err := db.Conn(ctx)

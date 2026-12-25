@@ -269,7 +269,7 @@ func TestPurgeDeletesWholeTreesAndKeepsChildrenOfRetainedParents(t *testing.T) {
 	})
 	h.startWorker(parent, failing)
 	run := mustStart(h, parent, struct{}{})
-	awaitFailure(h, run)
+	_ = mustFail(h, run)
 	childID := h.step(run.ID, "child").ChildRunID
 	h.exec(`UPDATE pgworkflow_runs SET completed_at = NOW() - interval '31 days' WHERE id = $1`, childID)
 
@@ -290,7 +290,7 @@ func TestPurgeKeepsATreeRetriedWhileItWaited(t *testing.T) {
 	flow := Define("purge-retried", func(wf *Context, _ struct{}) (int, error) { return 0, errors.New("boom") })
 	h.startWorker(flow)
 	run := mustStart(h, flow, struct{}{})
-	awaitFailure(h, run)
+	_ = mustFail(h, run)
 	h.exec(`UPDATE pgworkflow_runs SET completed_at = NOW() - interval '8 days' WHERE id = $1`, run.ID)
 	tx, err := h.db.BeginTx(h.ctx, nil)
 	if err != nil {

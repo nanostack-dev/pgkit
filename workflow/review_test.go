@@ -151,7 +151,7 @@ func TestAStepRetryKeepsTheWorkflowValuesItLeavesZero(t *testing.T) {
 	h.startWorker(flow)
 	run := mustStart(h, flow, struct{}{})
 
-	awaitFailure(h, run)
+	_ = mustFail(h, run)
 
 	if calls.get("flaky") != 5 {
 		t.Fatalf("attempts = %d, want the workflow's 5", calls.get("flaky"))

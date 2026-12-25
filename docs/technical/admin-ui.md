@@ -30,7 +30,6 @@ All routes are under `/api/dashboard/` and require the token. The response types
 | `GET workflow/runs/{id}` | The run with input/output, its queue `job_id`, checkpoints, up to 100 child summaries and `child_total`, root-first `ancestors` and the 50 newest signals. |
 | `GET workflow/runs/{id}/tree` | The run and its descendants depth-first, at most 8 levels and 300 nodes (`truncated`). |
 | `GET locks` | Advisory locks joined with `pg_stat_activity`, without query text. |
-| `GET snapshot`, `queue/summary`, `queue/locks` | Earlier read endpoints, kept for compatibility. |
 | `POST queue/jobs`, `POST queue/jobs/{id}/replay`, `DELETE queue/jobs/{id}`, `POST workflow/runs/{id}/retry`, `POST workflow/runs/{id}/cancel` | Mutations, registered only when mutations are enabled. |
 
 The aggregate read models query `pgqueue_jobs` and `pgworkflow_*` directly with read-only SQL; their tests run against real PostgreSQL, so a schema change in `queue` or `workflow` fails them. Throughput reads `done_at`/`updated_at` and the queue breakdown groups the whole table; neither has a supporting index, so on very large job tables these queries scan. Purging finished jobs and runs keeps them bounded.

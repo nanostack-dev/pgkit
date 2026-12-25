@@ -118,7 +118,7 @@ RETURNING `+checkpointColumns, absolute, duration.Seconds())
 		return nil
 	}
 	if cp.wake.passed() {
-		return act.completeCheckpoint(key, cp, StepSucceeded, nil)
+		return act.completeCheckpoint(key, cp, StepSucceeded)
 	}
 	return act.suspendOn(wakeCondition{wake: cp.wake})
 }
@@ -170,7 +170,7 @@ RETURNING `+checkpointColumns, signal.name, waitSeconds)
 		return decodeRecorded[T](act, key, payload)
 	}
 	if cp.wake.passed() {
-		if err := act.completeCheckpoint(key, cp, StepTimedOut, nil); err != nil {
+		if err := act.completeCheckpoint(key, cp, StepTimedOut); err != nil {
 			return zero, err
 		}
 		return zero, fmt.Errorf("%w: no %q signal arrived", ErrTimeout, signal.name)
@@ -427,22 +427,18 @@ func (a *activation) insertCheckpoint(key, query string, args ...any) (checkpoin
 	return cp, nil
 }
 
-func (a *activation) completeCheckpoint(key string, cp checkpoint, status StepStatus, output json.RawMessage) error {
-	var outputText any
-	if output != nil {
-		outputText = string(output)
-	}
+func (a *activation) completeCheckpoint(key string, cp checkpoint, status StepStatus) error {
 	err := a.checkpointWrite(func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 UPDATE pgworkflow_steps
-SET status = $3, output = $4::jsonb, completed_at = NOW(), updated_at = NOW()
-WHERE run_id = $1 AND name = $2`, a.runID, key, status, outputText)
+SET status = $3, completed_at = NOW(), updated_at = NOW()
+WHERE run_id = $1 AND name = $2`, a.runID, key, status)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	cp.status, cp.output = status, output
+	cp.status = status
 	a.remember(key, cp)
 	return nil
 }

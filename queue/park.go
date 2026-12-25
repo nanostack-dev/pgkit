@@ -66,7 +66,7 @@ func (c *Client) WakeTx(ctx context.Context, tx *sql.Tx, id int64) error {
 	if tx == nil {
 		return fmt.Errorf("pgqueue: tx is nil")
 	}
-	rows, err := tx.QueryContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`WITH woken AS (
 			UPDATE pgqueue_jobs
 			SET available_at = NOW(), updated_at = NOW()
@@ -75,11 +75,7 @@ func (c *Client) WakeTx(ctx context.Context, tx *sql.Tx, id int64) error {
 		 )
 		 SELECT 1 FROM woken, `+notifySQL("woken"),
 		id,
-	)
-	if err != nil {
-		return fmt.Errorf("pgqueue: wake: %w", err)
-	}
-	if _, err := countRows(rows); err != nil {
+	); err != nil {
 		return fmt.Errorf("pgqueue: wake: %w", err)
 	}
 	return nil
@@ -129,13 +125,4 @@ func (c *Client) Heartbeat(ctx context.Context, job Job) error {
 		return fmt.Errorf("pgqueue: heartbeat id=%d: %w", job.ID, ErrJobNotFound)
 	}
 	return nil
-}
-
-func countRows(rows *sql.Rows) (int, error) {
-	defer func() { _ = rows.Close() }()
-	count := 0
-	for rows.Next() {
-		count++
-	}
-	return count, rows.Err()
 }

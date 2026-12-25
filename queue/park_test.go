@@ -253,9 +253,7 @@ func TestHeartbeatKeepsTheReaperAway(t *testing.T) {
 	q := sharedQueue(t)
 	queueName := uniqueQueueName(t)
 	job := enqueueAndClaim(t, q, queueName, 3)
-	if _, err := q.DB().Exec(`UPDATE pgqueue_jobs SET claimed_at = NOW() - interval '1 hour' WHERE id = $1`, job.ID); err != nil {
-		t.Fatalf("age claim: %v", err)
-	}
+	ageClaim(t, q, job.ID, "1 hour")
 
 	if err := q.Heartbeat(context.Background(), *job); err != nil {
 		t.Fatalf("heartbeat: %v", err)
@@ -276,9 +274,7 @@ func TestHeartbeatReportsAClaimTheReaperTookBack(t *testing.T) {
 	q := sharedQueue(t)
 	queueName := uniqueQueueName(t)
 	first := enqueueAndClaim(t, q, queueName, 3)
-	if _, err := q.DB().Exec(`UPDATE pgqueue_jobs SET claimed_at = NOW() - interval '1 hour' WHERE id = $1`, first.ID); err != nil {
-		t.Fatalf("age claim: %v", err)
-	}
+	ageClaim(t, q, first.ID, "1 hour")
 	if _, err := q.ReapStuckJobs(context.Background(), time.Minute); err != nil {
 		t.Fatalf("reap: %v", err)
 	}
@@ -641,9 +637,7 @@ func TestSnoozeTxRefusesAClaimTheReaperTookBack(t *testing.T) {
 	q := sharedQueue(t)
 	queueName := uniqueQueueName(t)
 	stale := enqueueAndClaim(t, q, queueName, 3)
-	if _, err := q.DB().Exec(`UPDATE pgqueue_jobs SET claimed_at = NOW() - interval '1 hour' WHERE id = $1`, stale.ID); err != nil {
-		t.Fatalf("age claim: %v", err)
-	}
+	ageClaim(t, q, stale.ID, "1 hour")
 	if _, err := q.Reap(context.Background(), ReapParams{VisibilityTimeout: time.Minute, QueueNames: []string{queueName}}); err != nil {
 		t.Fatalf("reap: %v", err)
 	}

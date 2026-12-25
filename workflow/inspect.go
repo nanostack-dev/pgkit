@@ -323,7 +323,7 @@ func decodeResult[Out any](run RunInfo) (Out, error) {
 	if run.Status != RunSucceeded {
 		return output, &RunError{RunID: run.ID, Workflow: run.Workflow, Status: run.Status, TimedOut: run.TimedOut, Message: run.Error}
 	}
-	if err := jsonUnmarshal(run.Output, &output); err != nil {
+	if err := json.Unmarshal(run.Output, &output); err != nil {
 		return output, fmt.Errorf("workflow: run %s output does not decode into %T: %w", run.ID, output, err)
 	}
 	return output, nil

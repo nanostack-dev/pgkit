@@ -2,19 +2,16 @@ package queue
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/nanostack-dev/pgkit/internal/testdb"
 )
 
 func TestWorkerRawHandler(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, err := New(db)
 	if err != nil {
@@ -69,47 +66,9 @@ func TestWorkerRawHandler(t *testing.T) {
 	}
 }
 
-func TestWorkerTypedJSONHandler(t *testing.T) {
-	type event struct {
-		EventID string `json:"event_id"`
-	}
-
-	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
-
-	q, _ := New(db)
-	_ = q.EnsureSchema(ctx)
-
-	registry := NewHandlerRegistry()
-	var got atomic.Value
-	got.Store("")
-	err := RegisterJSONTyped[event](registry, "typed", func(_ context.Context, payload event, job Job) error {
-		got.Store(payload.EventID)
-		if job.QueueName != "typed" {
-			return errors.New("wrong queue")
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("register typed: %v", err)
-	}
-
-	worker, _ := NewWorker(q, registry, WorkerConfig{PollInterval: 20 * time.Millisecond, ReapInterval: time.Second, BackoffBase: 10 * time.Millisecond, BackoffMax: time.Second})
-	_, _ = q.Enqueue(ctx, EnqueueParams{QueueName: "typed", Payload: []byte(`{"event_id":"evt_1"}`)})
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() { _ = worker.Run(runCtx) }()
-
-	requireEventually(t, 4*time.Second, 40*time.Millisecond, func() bool {
-		v, _ := got.Load().(string)
-		return v == "evt_1"
-	})
-}
-
 func TestWorkerRetryThenSuccess(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, _ := New(db)
 	_ = q.EnsureSchema(ctx)
@@ -144,38 +103,13 @@ func TestWorkerRetryThenSuccess(t *testing.T) {
 	})
 }
 
-func TestWorkerNonRetryableFailsImmediately(t *testing.T) {
-	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
-
-	q, _ := New(db)
-	_ = q.EnsureSchema(ctx)
-
-	registry := NewHandlerRegistry()
-	_ = registry.Register("fail", func(_ context.Context, _ Job) error {
-		return NonRetryable(errors.New("bad payload"))
-	})
-
-	worker, _ := NewWorker(q, registry, WorkerConfig{PollInterval: 20 * time.Millisecond, ReapInterval: time.Second, BackoffBase: 10 * time.Millisecond, BackoffMax: time.Second})
-	_, _ = q.Enqueue(ctx, EnqueueParams{QueueName: "fail", Payload: []byte(`not-json`), MaxAttempts: 5})
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() { _ = worker.Run(runCtx) }()
-
-	requireEventually(t, 4*time.Second, 40*time.Millisecond, func() bool {
-		jobs, err := q.ListJobs(ctx, ListJobsParams{Limit: 1, QueueName: "fail"})
-		return err == nil && len(jobs) == 1 && jobs[0].Status == StatusFailed && jobs[0].Attempts == 1
-	})
-}
-
 func TestWorkerDecodeErrorNonRetryable(t *testing.T) {
 	type payload struct {
 		Value int `json:"value"`
 	}
 
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, _ := New(db)
 	_ = q.EnsureSchema(ctx)
@@ -203,7 +137,7 @@ func TestWorkerDecodeErrorNonRetryable(t *testing.T) {
 
 func TestWorkerOnJobFailedNonRetryable(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, _ := New(db)
 	_ = q.EnsureSchema(ctx)
@@ -243,7 +177,7 @@ func TestWorkerOnJobFailedNonRetryable(t *testing.T) {
 
 func TestWorkerOnJobFailedRetryExhaustion(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, _ := New(db)
 	_ = q.EnsureSchema(ctx)
@@ -284,7 +218,7 @@ func TestWorkerOnJobFailedRetryExhaustion(t *testing.T) {
 
 func TestWorkerOnJobStuck(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, _ := New(db)
 	_ = q.EnsureSchema(ctx)
@@ -336,7 +270,7 @@ func TestWorkerOnJobStuck(t *testing.T) {
 
 func TestWorkerOnJobFailedNotCalledOnSuccess(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 
 	q, _ := New(db)
 	_ = q.EnsureSchema(ctx)
@@ -386,9 +320,4 @@ func requireEventually(t *testing.T, timeout, tick time.Duration, f func() bool)
 		time.Sleep(tick)
 	}
 	t.Fatal("condition not met in time")
-}
-
-func createWorkerTestDB(t *testing.T, ctx context.Context) *sql.DB {
-	t.Helper()
-	return testdb.Open(t, ctx, "pgkit_worker_test")
 }

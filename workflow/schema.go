@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -128,11 +127,4 @@ func checkStorable(raw []byte) error {
 		i++
 	}
 	return nil
-}
-
-func jsonUnmarshal(raw json.RawMessage, target any) error {
-	if len(raw) == 0 {
-		raw = json.RawMessage("null")
-	}
-	return json.Unmarshal(raw, target)
 }

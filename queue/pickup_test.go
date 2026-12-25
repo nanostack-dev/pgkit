@@ -36,7 +36,7 @@ type countingWorker struct {
 func newPickupHarness(t *testing.T) *pickupHarness {
 	t.Helper()
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 	q, err := New(db)
 	if err != nil {
 		t.Fatalf("new queue: %v", err)
@@ -224,10 +224,7 @@ func TestOnEnqueueClaimsJobsRequeuedByAnotherReplicasReaper(t *testing.T) {
 		t.Fatalf("claim as crashed replica: found=%v err=%v", found, err)
 	}
 	h.start(w)
-	if _, err := h.db.ExecContext(h.ctx,
-		"UPDATE pgqueue_jobs SET claimed_at = NOW() - interval '1 hour' WHERE id = $1", id); err != nil {
-		t.Fatalf("age claim: %v", err)
-	}
+	ageClaim(t, h.q, id, "1 hour")
 	if _, err := h.q.ReapStuckJobs(h.ctx, time.Minute); err != nil {
 		t.Fatalf("reap: %v", err)
 	}
@@ -470,7 +467,7 @@ func TestWorkerRefusesToRunTwiceAtOnce(t *testing.T) {
 
 func TestWorkerIsNotReadyWhileClaimsFail(t *testing.T) {
 	ctx := context.Background()
-	db := createWorkerTestDB(t, ctx)
+	db := createTestDB(t, ctx)
 	q, err := New(db)
 	if err != nil {
 		t.Fatalf("new queue: %v", err)

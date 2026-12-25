@@ -123,17 +123,6 @@ type listResponse[T any] struct {
 	Offset int   `json:"offset"`
 }
 
-type snapshotResponse struct {
-	Queue struct {
-		Summary queueSummary           `json:"summary"`
-		Jobs    listResponse[queueJob] `json:"jobs"`
-		Locks   []qpkg.AdvisoryLock    `json:"locks"`
-	} `json:"queue"`
-	Workflow struct {
-		Runs listResponse[workflowRun] `json:"runs"`
-	} `json:"workflow"`
-}
-
 type enqueueRequest struct {
 	QueueName    string          `json:"queue_name"`
 	Payload      json.RawMessage `json:"payload"`
@@ -207,12 +196,9 @@ func (u *UI) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/dashboard/config", u.requireToken(u.handleConfig))
 	mux.HandleFunc("GET /api/dashboard/overview", u.requireToken(u.handleOverview))
-	mux.HandleFunc("GET /api/dashboard/snapshot", u.requireToken(u.handleSnapshot))
-	mux.HandleFunc("GET /api/dashboard/queue/summary", u.requireToken(u.handleQueueSummary))
 	mux.HandleFunc("GET /api/dashboard/queue/queues", u.requireToken(u.handleQueueQueues))
 	mux.HandleFunc("GET /api/dashboard/queue/jobs", u.requireToken(u.handleQueueJobs))
 	mux.HandleFunc("GET /api/dashboard/queue/jobs/{id}", u.requireToken(u.handleQueueJob))
-	mux.HandleFunc("GET /api/dashboard/queue/locks", u.requireToken(u.handleQueueLocks))
 	mux.HandleFunc("GET /api/dashboard/locks", u.requireToken(u.handleLocks))
 	mux.HandleFunc("GET /api/dashboard/workflow/workflows", u.requireToken(u.handleWorkflowWorkflows))
 	mux.HandleFunc("GET /api/dashboard/workflow/runs", u.requireToken(u.handleWorkflowRuns))
@@ -229,10 +215,6 @@ func (u *UI) Handler() http.Handler {
 		u.assets.serve(w, r, strings.TrimPrefix(path.Clean(r.URL.Path), "/"), cacheControlImmutable)
 	}))
 	mux.HandleFunc("GET /", u.requireToken(u.handleSPA))
-	mux.HandleFunc("GET /queues", u.requireToken(u.handleSPA))
-	mux.HandleFunc("GET /locks", u.requireToken(u.handleSPA))
-	mux.HandleFunc("GET /workflows", u.requireToken(u.handleSPA))
-	mux.HandleFunc("GET /workflows/{id}", u.requireToken(u.handleSPA))
 	mux.HandleFunc("GET /favicon.ico", u.requireToken(u.handleAsset))
 	return withNoSniff(mux)
 }
@@ -253,47 +235,6 @@ func (u *UI) ListenAndServe(addr string) error {
 
 func (u *UI) Shutdown(ctx context.Context) error {
 	return u.server.Shutdown(ctx)
-}
-
-func (u *UI) handleSnapshot(w http.ResponseWriter, r *http.Request) {
-	summary, err := u.buildQueueSummary(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	jobs, err := u.buildQueueJobs(r.Context(), qpkg.ListJobsParams{Limit: 8})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	locks, err := qpkg.ListAdvisoryLocks(r.Context(), u.queue)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	runs := listResponse[workflowRun]{Items: []workflowRun{}, Total: 0, Limit: 8, Offset: 0}
-	if u.workflow != nil {
-		runs, err = u.buildWorkflowRuns(r.Context(), workflow.ListRunsParams{Limit: 8})
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
-	var response snapshotResponse
-	response.Queue.Summary = summary
-	response.Queue.Jobs = jobs
-	response.Queue.Locks = locks
-	response.Workflow.Runs = runs
-	writeJSON(w, http.StatusOK, response)
-}
-
-func (u *UI) handleQueueSummary(w http.ResponseWriter, r *http.Request) {
-	summary, err := u.buildQueueSummary(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, summary)
 }
 
 func (u *UI) handleQueueJobs(w http.ResponseWriter, r *http.Request) {
@@ -324,15 +265,6 @@ func (u *UI) handleQueueJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, jobs)
 }
 
-func (u *UI) handleQueueLocks(w http.ResponseWriter, r *http.Request) {
-	locks, err := qpkg.ListAdvisoryLocks(r.Context(), u.queue)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, locks)
-}
-
 func (u *UI) handleEnqueueJob(w http.ResponseWriter, r *http.Request) {
 	var request enqueueRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -354,10 +286,6 @@ func (u *UI) handleEnqueueJob(w http.ResponseWriter, r *http.Request) {
 		params.AvailableAt = &at
 	}
 	id, err := u.queue.Enqueue(r.Context(), params)
-	if errors.Is(err, qpkg.ErrInvalidQueue) {
-		writeError(w, http.StatusBadRequest, errQueueRequired)
-		return
-	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -470,22 +398,6 @@ func (u *UI) buildQueueJobs(ctx context.Context, params qpkg.ListJobsParams) (li
 	return listResponse[queueJob]{Items: items, Total: total, Limit: params.Limit, Offset: params.Offset}, nil
 }
 
-func (u *UI) buildWorkflowRuns(ctx context.Context, params workflow.ListRunsParams) (listResponse[workflowRun], error) {
-	runs, err := u.workflow.ListRuns(ctx, params)
-	if err != nil {
-		return listResponse[workflowRun]{}, err
-	}
-	total, err := u.workflow.CountRuns(ctx, params)
-	if err != nil {
-		return listResponse[workflowRun]{}, err
-	}
-	items := make([]workflowRun, 0, len(runs))
-	for _, run := range runs {
-		items = append(items, toWorkflowRun(run))
-	}
-	return listResponse[workflowRun]{Items: items, Total: total, Limit: params.Limit, Offset: params.Offset}, nil
-}
-
 func toQueueJob(job qpkg.Job) queueJob {
 	return newQueueJob(job, previewPayload(job.Payload, len(job.Payload)))
 }
@@ -500,8 +412,8 @@ func newQueueJob(job qpkg.Job, payloadPreview string) queueJob {
 		Claims:         job.Claims,
 		AvailableAt:    formatTime(job.AvailableAt),
 		ClaimedBy:      nullString(job.ClaimedBy),
-		ClaimedAt:      nullTime(job.ClaimedAt),
-		DoneAt:         nullTime(job.DoneAt),
+		ClaimedAt:      formatNullTime(job.ClaimedAt),
+		DoneAt:         formatNullTime(job.DoneAt),
 		LastError:      nullString(job.LastError),
 		PayloadPreview: payloadPreview,
 		CreatedAt:      formatTime(job.CreatedAt),
@@ -639,14 +551,6 @@ func nullString(v sql.NullString) *string {
 		return nil
 	}
 	value := v.String
-	return &value
-}
-
-func nullTime(v sql.NullTime) *string {
-	if !v.Valid {
-		return nil
-	}
-	value := formatTime(v.Time)
 	return &value
 }
 

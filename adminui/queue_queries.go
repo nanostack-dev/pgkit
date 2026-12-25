@@ -160,14 +160,6 @@ func queryQueueJob(ctx context.Context, q querier, id int64) (jobRow, error) {
 	return row, nil
 }
 
-func (u *UI) buildQueueSummary(ctx context.Context) (queueSummary, error) {
-	counts, err := queryQueueCounts(ctx, u.queue.DB())
-	if err != nil {
-		return queueSummary{}, err
-	}
-	return counts.summary, nil
-}
-
 func queryQueueCounts(ctx context.Context, q querier) (queueCounts, error) {
 	var counts queueCounts
 	summary := &counts.summary

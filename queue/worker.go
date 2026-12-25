@@ -27,6 +27,8 @@ var (
 	ErrWorkerRunning       = errors.New("pgqueue: worker is already running")
 )
 
+const settleTimeout = 30 * time.Second
+
 // PostgreSQL SQLSTATE codes that mark the queue database as unreachable, shutting
 // down, or torn down. Named after the condition names in the PostgreSQL error-code
 // appendix. Postgres reports SQLSTATEs uppercase on the wire, so these are matched
@@ -36,8 +38,6 @@ var (
 // is absent: a missing *relation* is schema drift, a real fault that must keep
 // logging at error, whereas invalid_catalog_name (3D000) means the whole database
 // is gone — a torn-down preview environment, not a bug.
-const settleTimeout = 30 * time.Second
-
 const (
 	sqlStateInvalidCatalogName     = "3D000" // database does not exist (torn down)
 	sqlStateConnectionDoesNotExist = "08003"
@@ -303,16 +303,7 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 }
 
 func (c WorkerConfig) validate() error {
-	if c.Pickup.scanEvery <= 0 || c.ReapInterval <= 0 || c.VisibilityTimeout <= 0 {
-		return ErrInvalidWorkerConfig
-	}
-	if c.BatchSizePerQueue <= 0 {
-		return ErrInvalidWorkerConfig
-	}
-	if c.BackoffBase <= 0 || c.BackoffMax <= 0 {
-		return ErrInvalidWorkerConfig
-	}
-	if c.RetryDelay == nil {
+	if c.Pickup.scanEvery <= 0 {
 		return ErrInvalidWorkerConfig
 	}
 	return nil
