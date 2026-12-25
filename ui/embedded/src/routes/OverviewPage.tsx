@@ -101,7 +101,7 @@ function Attention({ data }: { data: Overview }) {
 	const now = useNow();
 	const items: { to: string; text: string }[] = [];
 	const failedRuns = data.workflow?.counts.failed ?? 0;
-	if (failedRuns > 0) items.push({ to: '/workflows?status=failed', text: plural(failedRuns, 'failed run', 'failed runs') });
+	if (failedRuns > 0) items.push({ to: '/workflows?status=failed&children=1', text: plural(failedRuns, 'failed run', 'failed runs') });
 	if (data.queue.summary.failed_jobs > 0)
 		items.push({ to: '/queues?status=failed', text: plural(data.queue.summary.failed_jobs, 'failed job', 'failed jobs') });
 	const oldestDue = parseTime(data.queue.oldest_due_at);

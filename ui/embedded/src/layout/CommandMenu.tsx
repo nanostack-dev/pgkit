@@ -145,10 +145,10 @@ export function CommandMenu({
 									<Item icon={Lock} value="advisory locks" hint="G L" onSelect={() => go('/locks')}>
 										Locks
 									</Item>
-									<Item icon={Workflow} value="failed runs" onSelect={() => go('/workflows?status=failed')}>
+									<Item icon={Workflow} value="failed runs" onSelect={() => go('/workflows?status=failed&children=1')}>
 										Failed runs
 									</Item>
-									<Item icon={Workflow} value="waiting runs" onSelect={() => go('/workflows?status=waiting')}>
+									<Item icon={Workflow} value="waiting runs" onSelect={() => go('/workflows?status=waiting&children=1')}>
 										Waiting runs
 									</Item>
 									<Item icon={Layers} value="failed jobs" onSelect={() => go('/queues?status=failed')}>
