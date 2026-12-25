@@ -25,9 +25,11 @@ Timing-sensitive tests keep margins of several heartbeats: on a loaded machine a
 
 Documentation-only changes need local link checks and `git diff --check`; they do not require creating runtime tests. Report skipped database checks separately from passing ones.
 
-`internal/testdb.Open` owns disposable PostgreSQL containers for lock, queue,
-worker and admin API tests. It keeps each caller's database name, waits for
-PostgreSQL readiness, and registers pool/container cleanup even when a later
-setup step fails. Startup honors the caller context; cleanup has its own bounded
-context so cancellation cannot leak the container. Workflow tests keep their
-specialized shared server and migrated template cloning for parallel isolation.
+`internal/testdb` starts one disposable PostgreSQL server per test binary, on first
+use, with `fsync` and `synchronous_commit` off. `testdb.Open` gives each lock, queue,
+worker, schedule and admin API test an empty database on it and drops that database,
+with any connection left, when the test ends. A package that uses it calls
+`testdb.Main` from its `TestMain`, which stops the server. Advisory locks and
+notifications are per database; `pg_stat_activity` and `pg_locks` cover the whole
+server, so a test that reads them filters on `current_database()`. Workflow tests keep
+their own server and a migrated template, for parallel isolation.

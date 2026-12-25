@@ -10,39 +10,28 @@ import (
 	"time"
 
 	"github.com/nanostack-dev/pgkit/internal/testdb"
-	"github.com/testcontainers/testcontainers-go"
 )
 
 var shared struct {
-	once      sync.Once
-	container testcontainers.Container
-	db        *sql.DB
-	err       error
+	once sync.Once
+	db   *sql.DB
+	err  error
 }
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if shared.db != nil {
-		_ = shared.db.Close()
-	}
-	if shared.container != nil {
-		_ = shared.container.Terminate(context.Background())
-	}
-	os.Exit(code)
+	os.Exit(testdb.Main(m))
 }
 
-// sharedQueue returns a client on one PostgreSQL container shared by the tests that
-// use it. Such tests isolate themselves with unique queue names.
+// sharedQueue returns a client on one database shared by the tests that use it. Such tests isolate themselves with unique queue names.
 func sharedQueue(t *testing.T) *Client {
 	t.Helper()
 	ctx := context.Background()
 	shared.once.Do(func() {
-		container, connString, err := testdb.Start(ctx, "pgkit_worker_test")
+		connString, _, err := testdb.Create(ctx, "pgkit_worker_test")
 		if err != nil {
 			shared.err = err
 			return
 		}
-		shared.container = container
 		shared.db, shared.err = sql.Open("pgx", connString)
 		if shared.err == nil {
 			pingCtx, cancel := context.WithTimeout(ctx, 20*time.Second)

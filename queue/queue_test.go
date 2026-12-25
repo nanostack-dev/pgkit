@@ -1272,7 +1272,7 @@ type errSample string
 
 func (e errSample) Error() string { return string(e) }
 
-// createTestDB spins up a Postgres container and returns a connected *sql.DB.
+// createTestDB returns a connected *sql.DB on a database of its own.
 func createTestDB(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
 	return testdb.Open(t, ctx, "pgkit_test")
