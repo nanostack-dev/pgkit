@@ -97,7 +97,7 @@ func (h *pickupHarness) listeners() int {
 	h.t.Helper()
 	var n int
 	if err := h.db.QueryRowContext(h.ctx,
-		"SELECT count(*) FROM pg_stat_activity WHERE query = 'LISTEN "+NotifyChannel+"'").Scan(&n); err != nil {
+		"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN "+NotifyChannel+"'").Scan(&n); err != nil {
 		h.t.Fatalf("count listeners: %v", err)
 	}
 	return n
@@ -253,7 +253,7 @@ func TestOnEnqueueRecoversJobsMissedWhileTheListenerWasDown(t *testing.T) {
 
 	var terminated bool
 	if err := h.db.QueryRowContext(h.ctx,
-		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = 'LISTEN "+NotifyChannel+"'").
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN "+NotifyChannel+"'").
 		Scan(&terminated); err != nil || !terminated {
 		t.Fatalf("terminate listener: terminated=%v err=%v", terminated, err)
 	}
@@ -403,11 +403,7 @@ func (foreignConnector) Driver() driver.Driver { return foreignDriver{} }
 func openForeignDriverDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	ctx := context.Background()
-	pg, connString, err := testdb.Start(ctx, "pgkit_worker_test")
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = pg.Terminate(ctx) })
+	connString := testdb.DSN(t, ctx, "pgkit_worker_test")
 	config, err := pgx.ParseConfig(connString)
 	if err != nil {
 		t.Fatalf("parse config: %v", err)

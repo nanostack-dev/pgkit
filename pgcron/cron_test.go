@@ -10,12 +10,12 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/nanostack-dev/pgkit/internal/testdb"
 	"github.com/nanostack-dev/pgkit/pgcron"
 	"github.com/nanostack-dev/pgkit/pglock"
 	"github.com/nanostack-dev/pgkit/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 func TestValidation(t *testing.T) {
@@ -381,15 +381,7 @@ func testDB(t *testing.T) *sql.DB {
 
 func testDSN(t *testing.T) string {
 	t.Helper()
-	ctx := t.Context()
-	container, err := postgres.Run(ctx, "postgres:16-alpine",
-		postgres.WithDatabase("pgcron_test"), postgres.WithUsername("pgkit"),
-		postgres.WithPassword("pgkit"), postgres.BasicWaitStrategies())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
-	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
-	require.NoError(t, err)
-	return dsn
+	return testdb.DSN(t, t.Context(), "pgcron_test")
 }
 
 func openDB(t *testing.T, dsn string) *sql.DB {
